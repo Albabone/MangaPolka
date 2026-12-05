@@ -215,7 +215,7 @@ public class Reader extends Activity {
             c.setInstanceFollowRedirects(false); c.setConnectTimeout(7000); c.setReadTimeout(11000);
             String remoteHost=url.getHost().toLowerCase(Locale.ROOT);
             boolean publicApi=remoteHost.equals("api.mangadex.org")||remoteHost.equals("kitsu.app")&&url.getPath().startsWith("/api/");
-            c.setRequestProperty("User-Agent",publicApi?"MangaShelf/2.1.1 (Android)":"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36");
+            c.setRequestProperty("User-Agent",publicApi?"MangaShelf/2.1.2 (Android)":"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36");
             if(publicApi)c.setRequestProperty("Accept",remoteHost.equals("kitsu.app")?"application/vnd.api+json":"application/json");
             if(ref!=null&&ref.startsWith("https://"))c.setRequestProperty("Referer",ref);
             if("1".equals(site))c.setRequestProperty("Site-Id",site);
@@ -436,6 +436,16 @@ public class Reader extends Activity {
             int color=getColor(dark?android.R.color.system_accent1_200:android.R.color.system_accent1_700);
             return String.format(Locale.ROOT,"#%06x",color&0xffffff);
         }
+        @JavascriptInterface public void browserColors(String bg,String surface,String accent,String ink,String accentInk){
+            try{
+                int[] values={android.graphics.Color.parseColor(bg),android.graphics.Color.parseColor(surface),android.graphics.Color.parseColor(accent),
+                    android.graphics.Color.parseColor(ink),android.graphics.Color.parseColor(accentInk)};
+                runOnUiThread(()->{
+                    siteBackground=values[0];siteSurface=values[1];siteAccent=values[2];
+                    siteInk=values[3];siteAccentInk=values[4];
+                });
+            }catch(IllegalArgumentException ignored){}
+        }
         @JavascriptInterface public void theme(boolean dark){
             appearance(dark?"#121916":"#f4f8f3",dark);
         }
@@ -506,6 +516,10 @@ public class Reader extends Activity {
                 catch(android.content.ActivityNotFoundException e){showSite(url,false);}
             });
         }
+        @JavascriptInterface public void openChapterSite(String address){
+            Uri uri=Uri.parse(address);
+            if(publicWebUri(uri))runOnUiThread(()->showSite(address,false,true));
+        }
         @JavascriptInterface public void openSite(String address){openSiteView(address,false);}
         @JavascriptInterface public void openLogin(String address){openSiteView(address,true);}
         private void openSiteView(String address,boolean login){
@@ -567,20 +581,22 @@ public class Reader extends Activity {
         @JavascriptInterface public void closeApp(){runOnUiThread(()->finish());}
     }
     private boolean darkTheme;
+    private int siteBackground=0xff141418, siteSurface=0xff202026, siteAccent=0xff82b5ff;
+    private int siteInk=0xfff5f5f5, siteAccentInk=0xff121212;
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
 
     private android.widget.Button siteAction(String label,boolean primary){
         android.widget.Button button=new android.widget.Button(this);
         button.setAllCaps(false);
         button.setText(label);
-        button.setTextSize(16);
+        button.setTextSize(14);
         button.setStateListAnimator(null);
         button.setMinWidth(0);
         button.setPadding(dp(8),dp(4),dp(8),dp(4));
-        button.setTextColor(primary?(darkTheme?0xff152719:0xffffffff):(darkTheme?0xfff2f2f4:0xff19191d));
+        button.setTextColor(primary?siteAccentInk:siteInk);
         android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();
-        shape.setColor(primary?(darkTheme?0xffa5dd9d:0xff236348):(darkTheme?0xff24342b:0xfff1f1f3));
-        shape.setCornerRadius(dp(18));
+        shape.setColor(primary?siteAccent:siteSurface);
+        shape.setCornerRadius(dp(12));
         button.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT),shape,null));
         return button;
     }
@@ -591,12 +607,13 @@ public class Reader extends Activity {
             &&host.contains(".")&&!host.matches("(?i)[0-9.]+|.*\\.(?:local|localhost|internal|test|invalid)");
     }
 
-    void showSite(String url,boolean login){
+    void showSite(String url,boolean login){showSite(url,login,false);}
+    void showSite(String url,boolean login,boolean chapter){
         if(sitePanel!=null)return;
         web.evaluateJavascript("window.statsExternal?.(true)",null);
         sitePanel=new android.widget.LinearLayout(this);
         sitePanel.setOrientation(android.widget.LinearLayout.VERTICAL);
-        sitePanel.setBackgroundColor(darkTheme?0xff121916:0xfff4f8f3);
+        sitePanel.setBackgroundColor(siteBackground);
         sitePanel.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(0,i.getSystemWindowInsetTop(),0,i.getSystemWindowInsetBottom());return i;});
         android.widget.LinearLayout bar=new android.widget.LinearLayout(this);
         bar.setPadding(dp(12),dp(6),dp(12),dp(8));
@@ -610,12 +627,27 @@ public class Reader extends Activity {
         back.setMinHeight(dp(48));
         bar.addView(home,left);
         bar.addView(back,new android.widget.LinearLayout.LayoutParams(0,-2,1));
+        if(chapter){
+            android.widget.Button alternate=siteAction("⇄",false);
+            alternate.setContentDescription("Найти другой источник этой главы");
+            alternate.setOnClickListener(v->{closeSite(false);web.evaluateJavascript("publisherChapterFailed()",null);});
+            bar.addView(alternate,new android.widget.LinearLayout.LayoutParams(dp(48),dp(48)));
+            android.widget.Button reload=siteAction("↻",false);
+            reload.setContentDescription("Обновить страницу");
+            reload.setOnClickListener(v->{if(siteView!=null)siteView.reload();});
+            bar.addView(reload,new android.widget.LinearLayout.LayoutParams(dp(48),dp(48)));
+        }
         sitePanel.addView(bar);
+        android.widget.ProgressBar loading=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        loading.setContentDescription("Загрузка страницы");
+        loading.setIndeterminate(true);
+        loading.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(siteAccent));
+        sitePanel.addView(loading,new android.widget.LinearLayout.LayoutParams(-1,dp(3)));
         android.widget.LinearLayout siteNotice=new android.widget.LinearLayout(this);
         siteNotice.setGravity(android.view.Gravity.CENTER_VERTICAL);
         siteNotice.setPadding(dp(12),0,dp(12),dp(6));
         android.widget.TextView siteMessage=new android.widget.TextView(this);
-        siteMessage.setTextColor(darkTheme?0xfff2f2f4:0xff19191d);
+        siteMessage.setTextColor(siteInk);
         siteNotice.addView(siteMessage,new android.widget.LinearLayout.LayoutParams(0,-2,1));
         android.widget.Button retry=siteAction("Повторить",false);
         retry.setMinHeight(dp(48));siteNotice.addView(retry);
@@ -636,22 +668,23 @@ public class Reader extends Activity {
             private void showError(String message){
                 if(siteView!=browser)return;
                 browser.removeCallbacks(deadline);
+                loading.setVisibility(android.view.View.GONE);
                 siteMessage.setText(message);
                 siteNotice.setVisibility(android.view.View.VISIBLE);
                 retry.setOnClickListener(v->browser.loadUrl(address));
             }
             @Override public void onPageStarted(WebView v,String page,android.graphics.Bitmap icon){
-                address=page;
+                address=page;loading.setVisibility(android.view.View.VISIBLE);
                 siteNotice.setVisibility(android.view.View.GONE);
                 browser.removeCallbacks(deadline);
                 siteLoadDeadline=deadline;
                 browser.postDelayed(deadline,35000);
             }
             @Override public void onPageCommitVisible(WebView v,String page){
-                if(page.equals(address))browser.removeCallbacks(deadline);
+                if(page.equals(address)){browser.removeCallbacks(deadline);loading.setVisibility(android.view.View.GONE);}
             }
             @Override public void onPageFinished(WebView v,String page){
-                if(page.equals(address))browser.removeCallbacks(deadline);
+                if(page.equals(address)){browser.removeCallbacks(deadline);loading.setVisibility(android.view.View.GONE);}
                 if(!login||attempted||!Uri.parse(url).getHost().equalsIgnoreCase(Uri.parse(page).getHost()))return;
                 attempted=true;
                 try(InputStream in=getAssets().open("login.js");java.util.Scanner scanner=new java.util.Scanner(in,"UTF-8")){

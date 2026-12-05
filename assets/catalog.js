@@ -57,7 +57,7 @@ const Catalog=(()=>{
   function normalize(r){
     if(!r?.id||!formats.has(r.kind))return null;
     const genres=(r.genres||[]).map(genre);
-    if(genres.some(g=>excluded.has(normalizeTitle(g.original))))return null;
+    if(r.is_censored===true||r.is_hentai===true||['rx','r18'].includes(String(r.rating||'').toLowerCase())||genres.some(g=>excluded.has(normalizeTitle(g.original))))return null;
     const score=Number(r.score)||null;
     const votes=(r.rates_scores_stats||[]).reduce((sum,x)=>sum+(Number(x.value)||0),0);
     return {id:Number(r.id),title:r.russian||r.name,names:strings([r.name,r.russian,r.english,r.japanese,r.synonyms,r.license_name_ru]),

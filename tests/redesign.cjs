@@ -138,6 +138,13 @@ async function bench(browser,root) {
     await page.getByRole('button',{name:'Профиль',exact:true}).click();
     await page.getByRole('button',{name:/Загрузки/}).click();
     await page.getByRole('button',{name:'Читать',exact:true}).click();
+    await page.locator('#chapterOrder').tap();
+    await page.locator('#optionDialog').getByRole('button',{name:'Новые главы'}).tap();
+    assert.equal(await page.locator('#chapterOrder').inputValue(),'newest');
+    await page.locator('[data-detail-tab=similar]').click();
+    await page.getByText('Пока нет проверенных рекомендаций для этого произведения.').waitFor();
+    await page.locator('.similarSlot').getByRole('button',{name:'Повторить'}).click();
+    await page.locator('[data-detail-tab=chapters]').click();
     await page.locator('#readFirst').click();
     await page.locator('#strip .page.loaded').first().waitFor();
     const tip=page.getByText('Коснитесь экрана, чтобы скрыть или показать панель управления',{exact:true});

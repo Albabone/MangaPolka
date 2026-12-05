@@ -6,8 +6,9 @@ document.documentElement.dataset.theme=preference==='light'?'light':'dark';
 let savedTitles=[];
 try{const data=JSON.parse(localStorage.getItem('savedTitles')||'[]');if(Array.isArray(data))savedTitles=data.filter(v=>v&&typeof v.title==='string');}catch{}
 function savedIndex(t){
+  if(window.SourceManager)return savedTitles.findIndex(SourceManager.workMatcher(t));
   const names=new Set(titles(t).map(normalizeTitle));
-  return savedTitles.findIndex(item=>window.SourceManager?SourceManager.sameWork(t,item):titles(item).some(n=>names.has(normalizeTitle(n))));
+  return savedTitles.findIndex(item=>titles(item).some(n=>names.has(normalizeTitle(n))));
 }
 const thumbnailJobs=new WeakMap();
 function trimThumbnails(preferred){
@@ -413,7 +414,8 @@ function paintCover(slot,t,source){
   const candidates=[...new Set([slot.id==='detailCover'?null:t.coverSmall,t.cover,t.cleanCover,fallback,...(t.alternateCovers||[])]
     .map(url=>coverLocation(url,ref)).filter(Boolean))];
   const key=JSON.stringify([t.title,...candidates]);
-  if(slot.dataset.coverKey===key)return;
+  if(slot.dataset.coverKey===key&&(!slot.retryArtworkAt||Date.now()<slot.retryArtworkAt))return;
+  slot.retryArtworkAt=0;
   slot.dataset.coverKey=key;
   const previous=slot.querySelector('img[data-artwork]');
   if(previous?.naturalWidth>=32&&candidates.includes(previous.dataset.artwork))return;
@@ -426,9 +428,9 @@ function paintCover(slot,t,source){
     if(slot.dataset.coverKey!==key||!slot.isConnected)return;
     const url=candidates.shift();
     if(!url){
-      if(asked)return;
+      if(asked){slot.retryArtworkAt=Date.now()+300000;return;}
       asked=true;candidates.push(...(await alternateArtwork(t)).filter(candidate=>!tried.has(candidate)));
-      if(candidates.length)load();
+      if(candidates.length)load();else slot.retryArtworkAt=Date.now()+300000;
       return;
     }
     tried.add(url);
@@ -501,7 +503,7 @@ strip.addEventListener('pointerdown',e=>{
 strip.addEventListener('pointercancel',()=>{down=lastTap=null;});
 strip.addEventListener('pointerup',e=>{
   const t=performance.now(),x=e.clientX,y=e.clientY;
-  if(!down||!e.isPrimary||t-down.t>350||Math.hypot(x-down.x,y-down.y)>18){lastTap=down=null;return;}
+  if((window.visualViewport?.scale||1)>1.01||!down||!e.isPrimary||t-down.t>350||Math.hypot(x-down.x,y-down.y)>18){lastTap=down=null;return;}
   down=null;dismissReaderTip();
   if(!window.ReaderPlus?.tap(x))setReadingMode(!$('reader').classList.contains('immersive'));lastTap=null;
 });
@@ -556,6 +558,7 @@ function show(id){
   window.Experience?.afterScreen(id);
 }
 function back(){
+  if($('optionDialog')?.open){$('optionDialog').close();return;}
   if($('infoDialog').open){$('infoDialog').close();return;}
   if(!$('walkthrough').hidden){advanceTour();return;}
   if(!$('menuPanel').hidden){closeMenu(true);return;}
@@ -885,13 +888,21 @@ function updateChapterList(){
   if(i>=0)$('bookmarkLabel').textContent='Сейчас читаешь · '+selected.rows[i].label;
   const resumeButton=$('readContinue');
   resumeButton.hidden=i<0;
+  $('readFirst').hidden=i>=0;
+  $('restartMenu').hidden=i<0;
+  $('restartMenu').onclick=()=>openInfo('Действия чтения',box=>{
+    box.append(action('Начать сначала',()=>{$('infoDialog').close();$('readFirst').click();},'suiteButton'));
+  });
   resumeButton.onclick=i>=0?()=>{if(selected.rows[i].variants&&match){const old=selected.rows[i].variants.find(v=>v.s.name===match.s&&v.row.id===match.c);if(old)UnifiedChapters.pick(selected,selected.rows[i],old);}start(i,alternate?.snap||match);}:null;
   for(const b of $('chapters').querySelectorAll('[data-chapter-index]'))b.classList.toggle('active',Number(b.dataset.chapterIndex)===i);
 }
 function setCurrent(i){
   const route=window.UnifiedChapters?.route(selected,selected.rows[i])||{s:selected.s,row:selected.rows[i]};
   window.SourceManager?.chapterCredit(route.row,route.s,route.label);
-  currentIndex=i;$('currentChapter').textContent=selected.rows[i].label;
+  currentIndex=i;
+  const caption=chapterCaption(selected.rows[i]);
+  $('currentChapter').textContent=caption.heading;
+  $('readerChapter').textContent=caption.heading;
   $('previousChapter').disabled=i===0;$('nextChapter').disabled=i===selected.rows.length-1;
 }
 function readerTop(){return Math.max(0,$('reader').querySelector('nav').getBoundingClientRect().bottom)+2;}
@@ -931,7 +942,11 @@ function start(i,snap=null,opening=null){
   if(snap?.lang&&!selected.readingLanguage)selected.readingLanguage=snap.lang;
   if(external&&(!merged.variants||selected.explicitRoute===merged.id||route.s.siteReader&&merged.variants.every(v=>v.s.siteReader))){
     const {s,t,row:c}=route,{rows}=selected;mark={s:s.name,id:t.id,title:selected.t.title,names:selected.t.names,c:c.id,n:merged.n,v:merged.v,label:c.label,page:0,fraction:0,seriesKey:snap?.seriesKey||selected.seriesKey||t.workKey||overviewKey,total:rows.length,web:true,lang:c.language||route.language||t.editionLanguage,editionKey:route.key||t.editionKey,statsChapter:merged.variants&&merged.n?(merged.v||'')+'|'+merged.n:window.SourceManager?.identity(t,c,s),switchRatio:snap?.switchRatio};
-    remember(mark);localStorage.setItem('bookmark',JSON.stringify(mark));App.openSite(c.url||workingUrl(c.id));return;
+    remember(mark);localStorage.setItem('bookmark',JSON.stringify(mark));
+    const url=c.url||workingUrl(c.id);
+    publisherChapter={owner:selected,merged,route,snap};
+    if(window.App?.openChapterSite)App.openChapterSite(url);else App.openSite(url);
+    return;
   }
   if(screen==='details')detailScrollPosition=scrollY;
   else if(screen!=='reader')detailScrollPosition=0;
@@ -940,8 +955,19 @@ function start(i,snap=null,opening=null){
   setCurrent(i);
   $('reading').textContent=cleanReadingTitle(selected.t);$('more').hidden=false;return appendChapter(snap,opening);
 }
-let returnFromSite=null;
+let returnFromSite=null,publisherChapter=null;
+function publisherChapterFailed(){
+  const target=publisherChapter;
+  publisherChapter=null;
+  if(!target||target.owner!==selected)return;
+  const {owner,merged,route,snap}=target;
+  if(screen==='details')detailScrollPosition=scrollY;
+  cancelWarm();readerPages.disconnect();session++;show('reader');$('strip').replaceChildren();blocked=true;
+  setCurrent(owner.rows.indexOf(merged));$('reading').textContent=cleanReadingTitle(owner.t);
+  chapterUnavailable(owner,merged,route.s,route.t,route.row,Error('Страница источника недоступна.'),snap,session);
+}
 function siteClosed(){
+  publisherChapter=null;
   const retry=returnFromSite;
   returnFromSite=null;
   if(retry)retry();
@@ -1001,7 +1027,7 @@ const readerPages=new IntersectionObserver(entries=>{
 function readerPrefetch(){
   const network=navigator.connection;
   if(network?.saveData||/^(?:slow-)?2g$/.test(network?.effectiveType||''))return 0;
-  return network?.effectiveType==='3g'?2:3;
+  return network?.effectiveType==='3g'||navigator.deviceMemory<=2?2:3;
 }
 
 function cancelWarm(){
@@ -1719,7 +1745,7 @@ function reportButton(source,title,chapter,page,stage,error){
   const button=action('Скопировать отчёт',async()=>{
     const code=String(error?.message||error||'').match(/HTTP\s+(\d{3})/i);
     const reason=code?'HTTP '+code[1]:accessLabels[error?.access]||(error?.siteReader?'Формат читалки сайта':transient(error)?'Ошибка сети':'Не удалось получить страницы');
-    const report=['МангаПолка 2.1.1',source.name,title.title,(chapter.v?'Том '+chapter.v+' · ':'')+chapter.label,page?'Страница '+page:null,stage+' · '+reason].filter(Boolean).join('\n').replace(/https?:\/\/\S+/gi,'[ссылка]');
+    const report=['МангаПолка 2.1.2',source.name,title.title,(chapter.v?'Том '+chapter.v+' · ':'')+chapter.label,page?'Страница '+page:null,stage+' · '+reason].filter(Boolean).join('\n').replace(/https?:\/\/\S+/gi,'[ссылка]');
     try{await navigator.clipboard.writeText(report);button.textContent='Скопировано';return;}catch{}
     const field=document.createElement('textarea');field.readOnly=true;field.value=report;field.setAttribute('aria-label','Отчёт об ошибке');
     button.after(field);field.focus();field.select();

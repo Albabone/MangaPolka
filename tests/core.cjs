@@ -102,3 +102,10 @@ test('inferred gaps do not count numbered parts or renumbered volumes as missing
   assert.deepEqual(values(chapters.missing([row('1','1'),row('a','2.1'),row('b','2.2'),row('4','4')],t)),[3]);
   assert.deepEqual(values(chapters.missing([row('1','1','1'),row('6','6','1'),row('a','1','2')],t)),[]);
 });
+
+test('fractional chapters retain their own sequence and translations',()=>{
+  const {chapters}=boot();
+  const rows=chapters.merge([edition('a',['1.3','1.03','1','1.01','2'].map(n=>row(n,n,'1'))),
+    edition('b',[row('translated','1,03','1')])]);
+  assert.deepEqual(values(rows.map(c=>[c.n,c.variants.length])),[['1',1],['1.01',1],['1.03',2],['1.3',1],['2',1]]);
+});

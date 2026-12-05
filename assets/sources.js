@@ -170,6 +170,14 @@ async function json(url,ref='',site='',signal){
 function chapter(id,n,v='',label=''){
   return {id:String(id),n:n==null?'':String(n),v:v==null?'':String(v),label:label||('Глава '+(n??'без номера'))};
 }
+function chapterCaption(c){
+  const number=String(c.n??'').trim();
+  const volume=String(c.v??'').trim();
+  const label=String(c.label||'').trim();
+  if(!number)return {heading:label||'Спецглава',subtitle:volume?'Том '+volume:''};
+  const subtitle=label.replace(/^(?:(?:том|vol(?:ume)?\.?)\s*\d+(?:[.,]\d+)?\s*[·:–—-]?\s*)?(?:глава|chapter|ch\.?)\s*\d+(?:[.,]\d+)?(?:\s*[:·–—-]\s*|\s*\/\s*|\s*)/i,'').trim();
+  return {heading:'Глава '+number+(volume?' · Том '+volume:''),subtitle:subtitle===number?'':subtitle};
+}
 const chapterCollator=new Intl.Collator('ru',{numeric:true});
 function ordered(chapters,descending=false){
   const direction=descending?-1:1;

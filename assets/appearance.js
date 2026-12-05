@@ -69,6 +69,10 @@ const Appearance=(()=>{
     root.style.setProperty('--scale-text',String(state.text/100));
     $('welcomeTitle').textContent=state.mode==='winter'?'С Новым годом!':'Что читаем сегодня?';
     root.style.colorScheme=root.dataset.theme;
+    if(window.App?.browserColors){
+      const token=name=>root.style.getPropertyValue('--'+name);
+      App.browserColors(token('bg'),token('surface'),token('active-bg'),token('ink'),token('active-ink'));
+    }
     if(window.App?.appearance)App.appearance(colors.background,dark);else window.App?.theme?.(dark);
   }
   function render(){

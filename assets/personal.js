@@ -532,29 +532,86 @@ const Personal=(()=>{
     const details=text('details','','detailPanel');
     details.append(text('summary',label),slot);return details;
   }
+  let detailObserver=null;
   async function renderExtras(t,s,force=false){
     const holder=$('seriesExtras');
     const key=(s?.name||'')+'|'+t.id+'|'+t.title;
     if(!force&&key===detailsKey)return;
+    detailObserver?.disconnect();detailObserver=null;
     detailsKey=key;const version=++detailRevision;
     const current=()=>version===detailRevision;
     lastDetail=null;holder.replaceChildren(ratingControl(t));
     const extra=text('div','','seriesPanels');
-    holder.append(extra);
-    let doc;
-    try{doc=await Catalog.resolve(t);}catch{
-      if(current())extra.append(action('Повторить загрузку сведений о тайтле',()=>renderExtras(t,s,true),'suiteButton'));
+    const relatedSlot=text('div','','relatedSlot'),similarSlot=text('div','','similarSlot');
+    extra.append(relatedSlot,similarSlot);holder.append(extra);
+    const retry=()=>action('Повторить',()=>renderExtras(t,s,true),'suiteButton');
+    for(const slot of [relatedSlot,similarSlot])slot.append(text('p','Загружаем сведения…','note'));
+    if(s===mango&&t.sourceGenres?.some(g=>/^(?:18\+|эротика|хентай|hentai|erotica)$/i.test(g))){
+      relatedSlot.replaceChildren(text('p','Источник не указал связи и порядок чтения.','note'));
+      const load=async()=>{
+        const excluded=options.excluded.map(id=>Catalog.knownGenres.get(id)?.name);
+        let accepted=[];
+        const eligible=item=>item.id!==t.id&&!SourceManager.sameWork(t,item)&&
+          !options.dismissed.includes(item.id)&&!options.read.includes(item.id)&&
+          excluded.every(name=>name&&!item.sourceGenres.includes(name));
+        let failed=false;
+        try{
+          const matches=await mango.genreMatches(t);
+          accepted=unique(matches.filter(eligible),item=>normalizeTitle(item.title)).slice(0,8);
+        }catch{failed=true;}
+        const candidates=accepted.length?[]:t.similarCandidates||[];
+        for(let i=0;i<candidates.length&&current();i+=2){
+          const batch=await Promise.allSettled(candidates.slice(i,i+2).map(async hint=>{
+            const hits=await lookup(mango,hint.title);
+            return hits.find(item=>item.id===hint.id);
+          }));
+          for(const result of batch){
+            if(result.status==='rejected'){failed=true;continue;}
+            const item=result.value;
+            if(item&&eligible(item)&&item.sourceGenres.some(g=>/^(?:18\+|эротика|хентай|hentai|erotica)$/i.test(g))&&
+               !accepted.some(other=>SourceManager.sameWork(other,item)))accepted.push(item);
+          }
+          if(accepted.length>=6)break;
+        }
+        if(!current())return;
+        if(!accepted.length){
+          similarSlot.replaceChildren(text('p',failed?'Источник не ответил на проверку рекомендаций.':'Источник пока не предложил похожих произведений с подтверждённой возрастной категорией.','note'),retry());
+          return;
+        }
+        const track=text('div','','catalogTrack');
+        for(const item of accepted){
+          const card=action('',()=>SourceManager.openWork({t:item,entries:[{s:mango,t:item}],coverSource:mango}),'catalogOpen');
+          const cover=text('span','','catalogCover');
+          const tile=text('article','','catalogCard');
+          card.append(cover,text('strong',item.title));tile.append(card);track.append(tile);paintCover(cover,item,mango);
+        }
+        similarSlot.replaceChildren(track);
+      };
+      const observer=new IntersectionObserver(entries=>{
+        if(!entries.some(entry=>entry.isIntersecting))return;
+        observer.disconnect();void load();
+      });
+      detailObserver?.disconnect();detailObserver=observer;observer.observe(similarSlot);
       return;
     }
-    if(!current()||!doc)return;
+    let doc;
+    try{doc=await Catalog.resolve(t);}catch{
+      if(current())for(const slot of [relatedSlot,similarSlot])slot.replaceChildren(text('p','Каталог метаданных недоступен.','note'),retry());
+      return;
+    }
+    if(!current())return;
+    if(!doc){
+      relatedSlot.replaceChildren(text('p','Для этого издания пока нет подтверждённых связей.','note'),retry());
+      similarSlot.replaceChildren(text('p','Пока нет проверенных рекомендаций для этого произведения.','note'),retry());
+      return;
+    }
     lastDetail=doc;
     window.Experience?.detailsMeta(doc);
     if(window.Experience)void Catalog.authors(doc.id).then(authors=>{if(current())Experience.detailsMeta(doc,authors);}).catch(()=>{});
     if(!$('editionSynopsisBody').textContent)window.SourceManager?.synopsis(doc.summary);
     const [related,similar]=await Promise.allSettled([Catalog.nearby(doc.id,'related'),Catalog.nearby(doc.id,'similar')]);
     if(!current())return;
-    const relatedSlot=text('div','','relatedSlot'),similarSlot=text('div','','similarSlot');
-    extra.append(relatedSlot,similarSlot);
+    relatedSlot.replaceChildren();
     if(related.status==='fulfilled'){
       const rows=unique(related.value.filter(r=>r.t.id!==doc.id),r=>r.t.id);
       if(rows.length){
@@ -570,11 +627,16 @@ const Personal=(()=>{
       const seedLinks=new Map(similar.value.map((t,i)=>[t.id,{title:doc.title,strength:Math.max(.35,1-i*.035)}]));
       const profile={genres:new Map(doc.genres.map(g=>[g.id,1])),authors:new Map(),words:tokens(doc.summary),seeds:[doc]};
       let candidates=similar.value;
-      if(options.excluded.length){
-        const hydrated=await Promise.all(candidates.slice(0,8).map(row=>enrich({...row,catalogId:row.id})));
-        if(!current())return;
-        candidates=hydrated.filter(Boolean);
+      if(!candidates.length&&doc.genres.length){
+        try{candidates=await Catalog.list({genre:String(doc.genres[0].id),kind:doc.kind,order:'ranked',limit:'12'});}catch{}
       }
+      if(!current())return;
+      {
+        const hydrated=await Promise.all(candidates.slice(0,8).map(row=>row.genres?.length?row:enrich({...row,catalogId:row.id})));
+        if(!current())return;
+        candidates=hydrated.filter(row=>row?.genres?.length);
+      }
+      similarSlot.replaceChildren();
       const docs=unique(candidates.filter(row=>row.id!==doc.id&&!Catalog.keyOf(row).some(k=>Catalog.keyOf(doc).includes(k))
         &&!options.dismissed.includes(row.id)&&!options.read.includes(row.id)
         &&(!options.excluded.length||row.genres.length&&!row.genres.some(g=>options.excluded.includes(g.id)))),row=>row.id);
@@ -596,12 +658,13 @@ const Personal=(()=>{
             if(!items.contains(document.activeElement))items.replaceWith(panel('Вам может понравиться',updated,'title',8));
           })();
         },{rootMargin:'60px'});
-        observer.observe(items);
+        detailObserver=observer;observer.observe(items);
       }
     }
-    if(!similarSlot.childElementCount&&similar.status==='fulfilled')similarSlot.append(text('p','Похожие произведения не найдены.','note'));
+    if(!similarSlot.childElementCount&&similar.status==='fulfilled')similarSlot.append(text('p','Подходящие рекомендации пока не найдены.','note'),retry());
     if(related.status==='rejected'||similar.status==='rejected'){
-      extra.append(action('Повторить загрузку связей и похожих',()=>renderExtras(t,s,true),'suiteButton'));
+      if(related.status==='rejected')relatedSlot.append(text('p','Не удалось загрузить связи.','note'),retry());
+      if(similar.status==='rejected')similarSlot.replaceChildren(text('p','Не удалось загрузить рекомендации.','note'),retry());
     }
   }
   window.currentSeriesChanged=(t,s)=>{

@@ -74,6 +74,10 @@ const Experience=(()=>{
     return button;
   }
   function installToolbar(){
+    iconControl($('readerOptions'),'settings','Настройки чтения');
+    iconControl($('readerSource'),'sources','Сменить источник');
+    const backButton=$('reader').querySelector('.readerBack');
+    backButton.append(icon('M14 5l-7 7 7 7'));
     const search=iconControl(action('',()=>{route('catalog');$('query').focus();}),'search','Открыть поиск');
     search.id='headerSearch';home.querySelector('header').append(search);
     iconControl($('homeSearchGo'),'search','Найти');
@@ -86,6 +90,43 @@ const Experience=(()=>{
     home.querySelector('header .faqButton').hidden=true;
   }
   installToolbar();
+  const optionsDialog=document.createElement('dialog');
+  optionsDialog.id='optionDialog';
+  document.body.append(optionsDialog);
+  function openOptions(select){
+    const title=select.getAttribute('aria-label')||select.labels?.[0]?.querySelector('span')?.textContent||'Выберите вариант';
+    optionsDialog.setAttribute('aria-label',title);
+    optionsDialog.replaceChildren();
+    for(const choice of select.options){
+      if(choice.hidden)continue;
+      const button=action(choice.text,()=>{
+        optionsDialog.close();
+        if(select.value!==choice.value){
+          select.value=choice.value;
+          select.dispatchEvent(new Event('input',{bubbles:true}));
+          select.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+      },'option');
+      button.disabled=choice.disabled||choice.parentElement.disabled;
+      button.setAttribute('aria-pressed',String(choice.selected));
+      optionsDialog.append(button);
+    }
+    optionsDialog.showModal();
+    optionsDialog.querySelector('[aria-pressed=true]')?.focus();
+  }
+  function selectTarget(e){
+    return e.target instanceof HTMLSelectElement&&!e.target.disabled&&!e.target.multiple&&e.target.size<=1;
+  }
+  document.addEventListener('mousedown',e=>{
+    if(selectTarget(e)&&e.button===0){e.preventDefault();e.target.focus();openOptions(e.target);}
+  },true);
+  document.addEventListener('click',e=>{
+    if(selectTarget(e)){e.preventDefault();if(!optionsDialog.open)openOptions(e.target);}
+  },true);
+  document.addEventListener('keydown',e=>{
+    if(selectTarget(e)&&['Enter',' ','ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();openOptions(e.target);}
+  },true);
+  optionsDialog.addEventListener('click',e=>{if(e.target===optionsDialog)optionsDialog.close();});
   function currentRoute(id){return id==='home'?view:id;}
   function restoreOffset(id){requestAnimationFrame(()=>{if(currentRoute(screen)===id)scrollTo(0,offsets.get(id)||0);});}
   function beforeScreen(id,previous){
@@ -266,8 +307,9 @@ const Experience=(()=>{
   function orderedHome(){return unique([...settings.homeOrder.filter(key=>homeLabels.includes(key)),...homeLabels],key=>key);}
   function homeBlocks(nodes){return orderedHome().filter(name=>nodes.has(name)&&!settings.hidden.includes(name)).map(name=>nodes.get(name));}
   function chapterLabel(c){
+    const {heading,subtitle}=chapterCaption(c);
     const external=c.variants?.length&&c.variants.every(v=>v.row.url||v.s.siteReader);
-    return (c.v?'Том '+c.v+' · ':'')+c.label+(c.local?' · скачано':'')+(external?' · на сайте':'')+(c.variants?.length>1?' · '+c.variants.length+' вар.':'');
+    return [heading,subtitle].filter(Boolean).join(' · ')+(c.local?' · скачано':'')+(external?' · на сайте':'')+(c.variants?.length>1?' · '+c.variants.length+' вар.':'');
   }
   function windowRows(box,items,kind,draw,onAppend){
     const rowHeight=kind==='shelf'?90:59;
@@ -312,7 +354,11 @@ const Experience=(()=>{
     $('chapterEmpty').textContent=rows.length?'По запросу глав не нашлось.':'Главы не найдены';
     $('chapterEmpty').hidden=!!visible.length;
     chapterBatch=windowRows($('chapters'),visible,'chapters',c=>{
-      const b=action(chapterLabel(c),()=>start(c.index),'chapterRow');
+      const caption=chapterCaption(c);
+      const b=action('',()=>start(c.index),'chapterRow');
+      b.append(text('span',caption.heading));
+      const details=chapterLabel(c).slice(caption.heading.length).replace(/^ · /,'');
+      if(details)b.append(text('small',details,'note'));
       b.dataset.chapterIndex=c.index;return b;
     },()=>{window.decorateChapterRows?.();updateChapterList();});
   }

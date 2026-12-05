@@ -135,6 +135,19 @@ const SourceManager=(()=>{
       !(normalized(t).includes(otherMain)&&normalized(other).includes(main)))return false;
     return normalized(t).some(key=>normalized(other).includes(key));
   }
+  function workMatcher(t){
+    const names=new Set(normalized(t)),known=workRecord(t);
+    const ids=Object.entries(externalIds(t)).filter(([,value])=>value);
+    return other=>{
+      const named=normalized(other).some(name=>names.has(name));
+      if(!named&&!(known&&known===workRecord(other))){
+        if(!ids.length)return false;
+        const candidate=externalIds(other);
+        if(!ids.some(([key,value])=>candidate[key]===value))return false;
+      }
+      return sameWork(t,other);
+    };
+  }
   function catalogIdentity(rows){
     const known=rows.map(workRecord).find(Boolean);
     if(known)return 'series:'+normalizeTitle(known.title);
@@ -840,6 +853,6 @@ const SourceManager=(()=>{
   $('readerSource').onclick=()=>switchPicker(selected?.rows[currentIndex]);
   addEventListener('online',()=>{if(screen==='sourceSettings')void checks(false);});
   setInterval(()=>{if(screen==='home'&&!$('welcome').hidden&&!document.hidden)void checks(false);},30*60000);
-  return {cancelSearch,enabled,explicitSource:s=>config.priority.includes(s.name),sourcePriority,sameWork,catalogIdentity,search,language,labelLang,recordReadCheck,detail,switchPicker,matchChapter,mergeHits,identity,chapterCredit,showSettings,showSourcePicker,synopsis,resumeSpot,recent,openWork,editions:optionsFor,knownLanguage:s=>defaultLanguage[s.name],findTitleEditions,recoverChapter,findChapterAlternatives,loadEdition:sourceOptions};
+  return {cancelSearch,enabled,explicitSource:s=>config.priority.includes(s.name),sourcePriority,sameWork,workMatcher,catalogIdentity,search,language,labelLang,recordReadCheck,detail,switchPicker,matchChapter,mergeHits,identity,chapterCredit,showSettings,showSourcePicker,synopsis,resumeSpot,recent,openWork,editions:optionsFor,knownLanguage:s=>defaultLanguage[s.name],findTitleEditions,recoverChapter,findChapterAlternatives,loadEdition:sourceOptions};
 })();
 window.SourceManager=SourceManager;
