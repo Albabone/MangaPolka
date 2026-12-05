@@ -95,3 +95,10 @@ test('discards an undecodable image, stays on the requested language, and rememb
   await assert.rejects(chapters.resolve({s:broken.s,t:owner.t},untranslated,1),/выбранном языке/);
   assert.deepEqual(calls,['broken','working','working']);
 });
+
+test('inferred gaps do not count numbered parts or renumbered volumes as missing',()=>{
+  const {chapters}=boot();
+  const t={title:'One Punch Man'};
+  assert.deepEqual(values(chapters.missing([row('1','1'),row('a','2.1'),row('b','2.2'),row('4','4')],t)),[3]);
+  assert.deepEqual(values(chapters.missing([row('1','1','1'),row('6','6','1'),row('a','1','2')],t)),[]);
+});

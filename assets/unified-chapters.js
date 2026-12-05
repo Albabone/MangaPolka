@@ -16,9 +16,9 @@ const UnifiedChapters=(()=>{
   }
   function merge(editions){
     const numbered=new Map(), extras=[];
-    for(const edition of editions){
+    for(const [rank,edition] of editions.entries()){
       for(const row of edition.rows||[]){
-        const variant={s:edition.s,t:edition.t,row,label:edition.label,language:edition.language,key:edition.key};
+        const variant={s:edition.s,t:edition.t,row,label:edition.label,language:edition.language,key:edition.key,rank};
         const n=numeric(row.n),v=numeric(row.v);
         if(n===''){
           if(!extras.some(c=>c.variants[0].s===variant.s&&c.variants[0].row.id===row.id))
@@ -40,7 +40,7 @@ const UnifiedChapters=(()=>{
       }
       for(const [v,variants] of volumes){
         variants.sort((a,b)=>Number(!canRead(a))-Number(!canRead(b))
-          ||editions.findIndex(e=>e.s===a.s&&e.key===a.key)-editions.findIndex(e=>e.s===b.s&&e.key===b.key));
+          ||a.rank-b.rank);
         const first=variants[0].row;
         rows.push({...first,id:'merged:'+v+'|'+n,n,v,label:first.label||'Глава '+n,variants});
       }
@@ -53,7 +53,14 @@ const UnifiedChapters=(()=>{
     }).concat(ordered(extras));
   }
   function missing(rows,t){
-    const values=[...new Set(rows.map(c=>Number(c.n)).filter(n=>Number.isInteger(n)&&n>=1))].sort((a,b)=>a-b);
+    const volumes=new Map();
+    for(const row of rows){
+      const n=numeric(row.n),v=numeric(row.v);
+      if(!n||!v)continue;
+      if(volumes.has(n)&&volumes.get(n)!==v)return [];
+      volumes.set(n,v);
+    }
+    const values=[...new Set(rows.map(c=>Math.floor(Number(numeric(c.n)))).filter(n=>n>=1&&Number.isFinite(n)))].sort((a,b)=>a-b);
     const end=expected(t)||values.at(-1)||0;
     if(!end||end>10000||!values.length)return [];
     const start=expected(t)?1:values[0],available=new Set(values);

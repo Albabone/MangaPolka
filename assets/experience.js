@@ -202,16 +202,17 @@ const Experience=(()=>{
     const selection=SearchPlus.browse(settings.type);
     const signature=JSON.stringify(selection);
     if(!reset&&(catalogBusy||catalogPage&&signature===catalogRequest&&!more))return;
+    const keepResults=reset&&signature===catalogRequest&&box.querySelector('.browseGrid button');
     if(reset||signature!==catalogRequest){
       catalogPage=0;catalogSeen=new Set();catalogRequest=signature;
-      box.replaceChildren(text('h2','Обзор каталога'),text('div','','browseGrid'));
+      if(!keepResults)box.replaceChildren(text('h2','Обзор каталога'),text('div','','browseGrid'));
     }
     const grid=box.querySelector('.browseGrid');
     if(!grid)return;
     box.querySelector('.browseMore')?.remove();
     const version=++catalogVersion;catalogBusy=true;
     const skeleton=text('div','','browseSkeleton');skeleton.setAttribute('role','status');skeleton.setAttribute('aria-label','Загружаем каталог');box.append(skeleton);
-    if(!catalogPage)for(let i=0;i<6;i++)skeleton.append(text('i'));
+    if(!catalogPage&&!keepResults)for(let i=0;i<6;i++)skeleton.append(text('i'));
     try{
       const data=await Catalog.list({...selection.params,page:String(catalogPage+1),limit:'24'});
       if(version!==catalogVersion)return;
@@ -220,8 +221,12 @@ const Experience=(()=>{
       if(selection.editions){
         const groups=await Promise.all(candidates.slice(0,12).map(async t=>({t,editions:await SourceManager.findTitleEditions(t).catch(()=>[])})));
         if(version!==catalogVersion)return;
+        if(keepResults)grid.replaceChildren();
         for(const entry of groups.filter(work=>SearchPlus.accept(work.t,work)))grid.append(renderCatalogCard(entry.t));
-      }else for(const item of candidates.filter(t=>SearchPlus.accept(t)))grid.append(renderCatalogCard(item));
+      }else{
+        if(keepResults)grid.replaceChildren();
+        for(const item of candidates.filter(t=>SearchPlus.accept(t)))grid.append(renderCatalogCard(item));
+      }
       catalogPage++;
       if(!grid.childElementCount)grid.append(text('p','В этой части каталога совпадений нет.','note'));
       else if(grid.querySelector('button'))grid.querySelector(':scope > .note')?.remove();

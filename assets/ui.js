@@ -415,6 +415,8 @@ function paintCover(slot,t,source){
   const key=JSON.stringify([t.title,...candidates]);
   if(slot.dataset.coverKey===key)return;
   slot.dataset.coverKey=key;
+  const previous=slot.querySelector('img[data-artwork]');
+  if(previous?.naturalWidth>=32&&candidates.includes(previous.dataset.artwork))return;
   if(slot.tagName!=='BUTTON')slot.setAttribute('aria-hidden','true');
   slot.replaceChildren(coverPlaceholder());
   const img=new Image();img.alt='';img.decoding='async';
@@ -435,7 +437,7 @@ function paintCover(slot,t,source){
     img.onload=()=>{
       if(slot.dataset.coverKey!==key||!slot.isConnected)return;
       if(img.naturalWidth<32||img.naturalHeight<32){void load();return;}
-      slot.replaceChildren(img);
+      img.dataset.artwork=url;slot.replaceChildren(img);
     };
     img.onerror=()=>{
       if(slot.dataset.coverKey!==key||!slot.isConnected)return;
@@ -474,6 +476,19 @@ function remember(snap){
 }
 if(!library.length&&mark)remember(mark);
 const same=(a,b)=>a?.toLocaleLowerCase('ru').trim()===b?.toLocaleLowerCase('ru').trim();
+let detailScrollPosition=0,readerTipTimer=0;
+function dismissReaderTip(){
+  clearTimeout(readerTipTimer);
+  $('readerTapHint')?.remove();
+}
+function showReaderTip(){
+  if(localStorage.getItem('readerTapHintV1'))return;
+  const tip=text('p','Коснитесь экрана, чтобы скрыть или показать панель управления','readerTapHint');
+  tip.id='readerTapHint';tip.setAttribute('role','status');
+  $('reader').append(tip);
+  localStorage.setItem('readerTapHintV1','1');
+  readerTipTimer=setTimeout(dismissReaderTip,5200);
+}
 function setReadingMode(hide){
   $('reader').classList.toggle('immersive',hide);window.App?.readingMode?.(hide);
 }
@@ -487,7 +502,7 @@ strip.addEventListener('pointercancel',()=>{down=lastTap=null;});
 strip.addEventListener('pointerup',e=>{
   const t=performance.now(),x=e.clientX,y=e.clientY;
   if(!down||!e.isPrimary||t-down.t>350||Math.hypot(x-down.x,y-down.y)>18){lastTap=down=null;return;}
-  down=null;
+  down=null;dismissReaderTip();
   if(!window.ReaderPlus?.tap(x))setReadingMode(!$('reader').classList.contains('immersive'));lastTap=null;
 });
 function closeMenu(focus=false){
@@ -527,7 +542,7 @@ function show(id){
   if(typeof releaseAnchor==='function')releaseAnchor();
   if(id!=='reader'){
     cancelWarm();
-    if(screen==='reader')$('strip').replaceChildren();
+    if(screen==='reader'){dismissReaderTip();readerPages.disconnect();$('strip').replaceChildren();}
   }
   closeMenu();
   lastTap=down=null;
@@ -548,6 +563,8 @@ function back(){
     save();session++;$('strip').replaceChildren();show('details');
     if(selected?.updatedRows){selected.rows=selected.updatedRows;delete selected.updatedRows;renderChapters(selected.s,selected.t,selected.rows);}
     else if(window.Experience)renderChapterRows();else updateChapterList();
+    const stamp=navigationVersion;
+    requestAnimationFrame(()=>{if(screen==='details'&&navigationVersion===stamp)scrollTo(0,detailScrollPosition);});
   }
   else if(screen==='details'){session++;if(window.restoreRelatedParent?.())return;show(detailsParent);if(detailsParent==='history')resume();}
   else if(window.Experience?.back(screen))return;
@@ -614,7 +631,7 @@ async function resumeAt(snap,parent){
       if(snap.n&&(!snap.web||openingError||s.name==='ReadManga')){
         const owner=selected={s,t,rows:[current],seriesKey:snap.seriesKey};
         show('reader');setCurrent(0);$('reading').textContent=cleanReadingTitle(t);
-        $('strip').replaceChildren();blocked=true;
+        readerPages.disconnect();$('strip').replaceChildren();blocked=true;
         chapterUnavailable(owner,current,s,t,current,openingError||Error('Сохранённая глава недоступна'),snap,session);return;
       }
       details(s,t,rows||[]);$('source').textContent=s.name+' · сохранённая глава недоступна';
@@ -798,7 +815,10 @@ function renderChapters(s,t,rows,preserveFilter=false){
   $('detailEdition').hidden=true;
   $('chapterControls').hidden=!rows.length;
   $('detailRead').hidden=!rows.length;
+  const variants=rows.reduce((total,row)=>total+(row.variants?.length||1),0);
   $('chapterCount').textContent=String(rows.length);
+  $('chapterVariants').textContent=variants>rows.length?'Вариантов: '+variants:'';
+  $('chapterVariants').hidden=variants<=rows.length;
   const gaps=$('chapterGaps'),missing=window.UnifiedChapters?.missing(rows,t)||[];
   const knownTotal=t.unified?window.UnifiedChapters?.expected(t):0;
   gaps.replaceChildren();gaps.hidden=!missing.length&&!knownTotal;
@@ -913,7 +933,10 @@ function start(i,snap=null,opening=null){
     const {s,t,row:c}=route,{rows}=selected;mark={s:s.name,id:t.id,title:selected.t.title,names:selected.t.names,c:c.id,n:merged.n,v:merged.v,label:c.label,page:0,fraction:0,seriesKey:snap?.seriesKey||selected.seriesKey||t.workKey||overviewKey,total:rows.length,web:true,lang:c.language||route.language||t.editionLanguage,editionKey:route.key||t.editionKey,statsChapter:merged.variants&&merged.n?(merged.v||'')+'|'+merged.n:window.SourceManager?.identity(t,c,s),switchRatio:snap?.switchRatio};
     remember(mark);localStorage.setItem('bookmark',JSON.stringify(mark));App.openSite(c.url||workingUrl(c.id));return;
   }
-  cancelWarm();session++;next=i;busy=false;blocked=false;show('reader');$('strip').replaceChildren();
+  if(screen==='details')detailScrollPosition=scrollY;
+  else if(screen!=='reader')detailScrollPosition=0;
+  cancelWarm();readerPages.disconnect();session++;next=i;busy=false;blocked=false;show('reader');$('strip').replaceChildren();
+  showReaderTip();
   setCurrent(i);
   $('reading').textContent=cleanReadingTitle(selected.t);$('more').hidden=false;return appendChapter(snap,opening);
 }
@@ -968,6 +991,19 @@ async function chapterPages(source,c,token,retry=true){
   return [];
 }
 var warm=null;
+const readerPages=new IntersectionObserver(entries=>{
+  for(const entry of entries)if(entry.isIntersecting){
+    readerPages.unobserve(entry.target);
+    if(entry.target.isConnected)entry.target.loadReaderPage?.();
+    delete entry.target.loadReaderPage;
+  }
+},{rootMargin:'30% 30%'});
+function readerPrefetch(){
+  const network=navigator.connection;
+  if(network?.saveData||/^(?:slow-)?2g$/.test(network?.effectiveType||''))return 0;
+  return network?.effectiveType==='3g'?2:3;
+}
+
 function cancelWarm(){
   for(const image of warm?.images||[])image.removeAttribute('src');
   warm=null;
@@ -989,28 +1025,28 @@ async function verifyChapterPage(variant,pages,snap,token){
       const timer=setTimeout(()=>finish(Error('Время ожидания изображения истекло')),4200);
       function finish(error){
         clearTimeout(timer);img.onload=null;img.onerror=null;
-        if(error){img.removeAttribute('src');reject(error);}else resolve();
+        if(error){img.removeAttribute('src');reject(error);}else resolve(img);
       }
       img.onload=()=>finish(img.naturalWidth&&img.naturalHeight?null:Error('Ошибка изображения'));
       img.onerror=()=>finish(Error(window.App?.imageError?.(pages[index])||'Ошибка загрузки изображения'));
       img.src=url+'&try='+attempt;
     });
   }
-  let attempt=0;
-  try{await decode(0);}catch(error){
+  let attempt=0,img;
+  try{img=await decode(0);}catch(error){
     if(token!==session||navigator.onLine===false||/HTTP (?:401|402|403|404|410|451)/.test(error.message))throw error;
-    attempt=1;await decode(attempt);
+    attempt=1;img=await decode(attempt);
   }
-  return {verifiedIndex:index,verifiedAttempt:attempt,switchRatio:target};
+  return {verifiedIndex:index,verifiedAttempt:attempt,verifiedImage:img,switchRatio:target};
 }
 function warmNext(){
   if(warm||screen!=='reader'||busy||blocked||!selected?.rows[next])return;
   const token=session,c=selected.rows[next];
   const route=window.UnifiedChapters?.route(selected,c)||{s:selected.s,row:c};
-  if(route.row.url||route.s.siteReader||!navigator.onLine)return;
+  if(route.row.url||route.s.siteReader||!navigator.onLine||!readerPrefetch())return;
   const job={token,c,images:[]};warm=job;
   job.pages=route.s.pages(route.row).then(pages=>{
-    if(warm===job&&token===session){for(const page of pages.slice(0,3)){const img=new Image();img.src=readerImageUrl(route.row,page,route.s)+'&try=0';job.images.push(img);}}
+    if(warm===job&&token===session){for(const page of pages.slice(0,readerPrefetch())){const img=new Image();img.src=readerImageUrl(route.row,page,route.s)+'&try=0';job.images.push(img);}}
     return pages;
   }).catch(()=>null);
 }
@@ -1114,10 +1150,12 @@ async function appendChapter(snap=null,opening=null){
     if(opening?.report)opening.report.pages=Math.round(imageAt-opening.report.started);
     for(let i=first;i<pages.length;i++){
       const box=text('div','','page');box.dataset.i=next;box.dataset.page=i;box.dataset.total=pages.length;
-      const img=new Image();img.loading=i-first<3?'eager':'lazy';img.alt=c.label+', страница '+(i+1);
+      const verified=i===result.verifiedIndex?result.verifiedImage:null;
+      const img=verified||new Image();img.decoding='async';img.alt=c.label+', страница '+(i+1);
       const url=readerImageUrl(row,pages[i],s);
       let attempt=i===result.verifiedIndex?result.verifiedAttempt||0:0;
       function load(){
+        if(token!==session||!box.isConnected)return;
         box.replaceChildren(img);img.onload=()=>{
           box.classList.add('loaded');window.ReaderPlus?.prepare(box,img);
           if(snap&&i===first&&token===session){
@@ -1147,7 +1185,7 @@ async function appendChapter(snap=null,opening=null){
             return;
           }
           if(openingPage){
-            $('strip').replaceChildren();blocked=true;
+            readerPages.disconnect();$('strip').replaceChildren();blocked=true;
             chapterUnavailable(owner,c,s,t,row,reason,snap,token);
             return;
           }
@@ -1163,14 +1201,20 @@ async function appendChapter(snap=null,opening=null){
           issue.append(text('summary','Сведения об ошибке'),reportButton(s,t,row,i+1,'Загрузка изображения',reason));
           box.replaceChildren(retry,issue);
         };
-        img.src=url+'&try='+attempt++;
+        if(verified&&attempt===(result.verifiedAttempt||0)&&img.complete&&img.naturalWidth){
+          attempt++;img.onload();
+        }else img.src=url+'&try='+attempt++;
+
       }
       function retryPage(){
         failedPages.delete(retryPage);retryAll.hidden=!failedPages.size;
         retryAll.textContent='Повторить загрузку страниц · '+failedPages.size;
         attempt=0;load();
       }
-      $('strip').append(box);load();
+      $('strip').append(box);
+      if(i-first<=readerPrefetch())load();
+      else{box.loadReaderPage=load;readerPages.observe(box);}
+
     }
     if(job&&warm===job)warm=null;
     next++;more.hidden=next>=selected.rows.length;more.textContent='Следующая глава';
@@ -1675,7 +1719,7 @@ function reportButton(source,title,chapter,page,stage,error){
   const button=action('Скопировать отчёт',async()=>{
     const code=String(error?.message||error||'').match(/HTTP\s+(\d{3})/i);
     const reason=code?'HTTP '+code[1]:accessLabels[error?.access]||(error?.siteReader?'Формат читалки сайта':transient(error)?'Ошибка сети':'Не удалось получить страницы');
-    const report=['МангаПолка 2.1.0',source.name,title.title,(chapter.v?'Том '+chapter.v+' · ':'')+chapter.label,page?'Страница '+page:null,stage+' · '+reason].filter(Boolean).join('\n').replace(/https?:\/\/\S+/gi,'[ссылка]');
+    const report=['МангаПолка 2.1.1',source.name,title.title,(chapter.v?'Том '+chapter.v+' · ':'')+chapter.label,page?'Страница '+page:null,stage+' · '+reason].filter(Boolean).join('\n').replace(/https?:\/\/\S+/gi,'[ссылка]');
     try{await navigator.clipboard.writeText(report);button.textContent='Скопировано';return;}catch{}
     const field=document.createElement('textarea');field.readOnly=true;field.value=report;field.setAttribute('aria-label','Отчёт об ошибке');
     button.after(field);field.focus();field.select();

@@ -148,14 +148,16 @@ const Personal=(()=>{
     if(details.length)card.append(text('small',details.join(' · '),'catalogMeta'));
     if(info.current){card.classList.add('currentWork');card.setAttribute('aria-current','true');}
     if(info.percent!=null)card.append(text('small',info.percent+'% совпадения','matchPercent'));
-    if(info.labels?.length){
+    if(info.labels?.length&&mode!=='profile'){
       const reason=text('details','','catalogReasons');reason.append(text('summary','Почему рекомендовано'));
       for(const label of info.labels)reason.append(text('p',label));card.append(reason);
     }
     if(mode==='profile'){
-      const addons=text('div','','catalogTools'),availability=text('small','','note');
-      const menu=action('Настроить',()=>openInfo('Рекомендация',body=>{
+      const addons=text('div','','catalogTools');
+      const menu=action('Подробнее',()=>openInfo('Рекомендация',body=>{
         body.append(text('p',t.title));
+        for(const label of info.labels||[])body.append(text('p',label,'note'));
+        if(info.sources?.length)body.append(text('p',info.sources.join(' · '),'note'));
         for(const [field,label] of [['dismissed','Не интересно'],['read','Уже прочитано']]){
           body.append(action(label,()=>{
             options[field]=unique([...options[field],t.id],id=>id);
@@ -170,11 +172,9 @@ const Personal=(()=>{
           },'suiteButton'));
         }
       }),'suiteButton');
-      addons.append(menu,availability);card.append(addons);
+      addons.append(menu);card.append(addons);
       if(!cardsById.has(t.id))cardsById.set(t.id,new Set());
       cardsById.get(t.id).add(card);
-      if(info.sources?.length)availability.textContent=info.sources.join(' · ');
-      else availability.textContent='Источники можно проверить в карточке';
     }
     return card;
   }

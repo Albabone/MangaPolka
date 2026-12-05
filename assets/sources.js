@@ -283,7 +283,14 @@ const knownSeries=[
   {title:'Поднятие уровня в одиночку',names:['Solo Leveling','Только я возьму новый уровень','Я поднимаю уровень в одиночку','I Alone Level Up','Na Honjaman Level Up','나 혼자만 레벨업']},
   {title:'Фогленд',names:['Fog Land','Fogland']}
 ];
-function knownTitle(q){return knownSeries.find(t=>titles(t).some(n=>normalizeTitle(n)===normalizeTitle(q)));}
+const knownSeriesByTitle=new Map();
+for(const work of knownSeries){
+  for(const name of titles(work)){
+    const key=normalizeTitle(name);
+    if(!knownSeriesByTitle.has(key))knownSeriesByTitle.set(key,work);
+  }
+}
+function knownTitle(q){return knownSeriesByTitle.get(normalizeTitle(q));}
 function cleanReadingTitle(t){
   const name=String(t.title||'').trim().replace(/^(?:читать(?: онлайн)?|read)\s+/i,'')
     .split(/\s+[–—-]\s+(?=(?:том|глава|chapter|volume)\s)/i)[0]
@@ -300,9 +307,11 @@ function lookup(s,q,signal){
   const key=s.name+'|'+normalizeTitle(q),now=Date.now(),hit=searchCache.get(key);
   if(hit&&now-hit.time<90000&&(!hit.signal||hit.signal===signal))return hit.promise;
   const search=async()=>{
+    if(signal?.aborted)throw new DOMException('Поиск отменён','AbortError');
     try{return await s.search(q,signal);}catch(error){
       if(error.access||globalThis.navigator?.onLine===false||!/HTTP (?:408|429|50[0234])\b|Timeout|timeout/.test(error.message))throw error;
       await new Promise(resolve=>setTimeout(resolve,/HTTP 429/.test(error.message)?3000:1000));
+      if(signal?.aborted)throw new DOMException('Поиск отменён','AbortError');
       return s.search(q,signal);
     }
   };

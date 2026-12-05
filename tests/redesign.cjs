@@ -82,6 +82,13 @@ async function bench(browser,root) {
     assert.deepEqual(await menu.locator('button').allTextContents(),['','','','','']);
     assert.deepEqual(await menu.locator('button').evaluateAll(buttons=>buttons.map(button=>button.getAttribute('aria-label'))),
       ['Главная','Каталог','Моя полка','Обновления','Профиль']);
+    const matches=await page.evaluate(()=>[
+      SourceManager.sameWork({title:'Fairy Tail'},{title:'Хвост Феи'}),
+      SourceManager.sameWork({title:'Fairy Tail'},{title:'FAIRY TAIL+'}),
+      SourceManager.sameWork({title:'Fairy Tail'},{title:'Fairy Tail: 100 Years Quest'}),
+      SourceManager.sameWork({title:'One Punch Man'},{title:'One Punch Man Webcomic',names:['One Punch Man']})
+    ]);
+    assert.deepEqual(matches,[true,false,false,false]);
     await page.getByRole('button',{name:'Каталог',exact:true}).click();
     await page.locator('.browseCard').first().waitFor();
     await page.getByLabel('Вид каталога').selectOption('4');
@@ -133,11 +140,32 @@ async function bench(browser,root) {
     await page.getByRole('button',{name:'Читать',exact:true}).click();
     await page.locator('#readFirst').click();
     await page.locator('#strip .page.loaded').first().waitFor();
+    const tip=page.getByText('Коснитесь экрана, чтобы скрыть или показать панель управления',{exact:true});
+    await tip.waitFor();
+    await page.locator('#strip .page.loaded').first().click();
+    assert(await page.locator('#reader.immersive').isVisible());
+    assert.equal(await tip.count(),0);
+    await page.locator('#strip .page.loaded').first().click();
+    assert.equal(await page.locator('#reader.immersive').count(),0);
     assert.equal(await page.locator('#strip .page').count(),300);
     assert(offlineRequests.length<45,'opening a lengthy chapter does not request all pages');
     console.log('Initial image requests for a 300-page chapter: '+offlineRequests.length);
     await page.locator('#reader .chapterList').click();
     assert.equal(await page.locator('#strip img').count(),0);
+    const priorScroll=await page.evaluate(()=>{
+      const sample=selected.rows[0];
+      selected.rows=Array.from({length:80},(_,i)=>({...sample,n:String(i+1)}));
+      renderChapters(selected.s,selected.t,selected.rows);
+      scrollTo(0,450);
+      const old=scrollY;
+      start(0);
+      return old;
+    });
+    assert(priorScroll>0);
+    await page.locator('#strip .page.loaded').first().waitFor();
+    assert.equal(await tip.count(),0);
+    await page.evaluate(()=>back());
+    await page.waitForFunction(value=>Math.abs(scrollY-value)<=2,priorScroll);
     await page.locator('#details .back').click();
     await page.locator('#downloads .back').click();
     assert.deepEqual(errors,[]);

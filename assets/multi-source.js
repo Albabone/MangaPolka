@@ -103,6 +103,7 @@ const SourceManager=(()=>{
     return strings([t.author,t.authors||[]].flat(Infinity).map(author=>typeof author==='string'?author:author?.name)).map(normalizeTitle);
   }
   function compatible(a,b){
+    if(/\+\s*$/.test(a.title)!==/\+\s*$/.test(b.title))return false;
     const left=externalIds(a),right=externalIds(b);
     if(Object.keys(left).some(key=>left[key]&&right[key]&&left[key]!==right[key]))return false;
     const first=workRecord(a),second=workRecord(b);
@@ -129,7 +130,7 @@ const SourceManager=(()=>{
     // A broad franchise alias must not collapse entries for distinct stories.
     if(first&&!second&&normalized(first).some(key=>extendsTitle(otherMain,key)))return false;
     if(second&&!first&&normalized(second).some(key=>extendsTitle(main,key)))return false;
-    const qualifier=/\b(?:sequel|spin off|side story|gaiden|prequel|zero|quest|extra)\b|(?:квест|спин офф|гайдэн|предыстория|продолжение|история)/i;
+    const qualifier=/\b(?:sequel|spin off|side story|gaiden|prequel|zero|quest|extra|web ?comic|redraw|remake)\b|(?:квест|спин офф|гайдэн|предыстория|продолжение|история|веб ?комикс|ремейк)/i;
     if((qualifier.test(main)||qualifier.test(otherMain))&&
       !(normalized(t).includes(otherMain)&&normalized(other).includes(main)))return false;
     return normalized(t).some(key=>normalized(other).includes(key));
@@ -405,6 +406,7 @@ const SourceManager=(()=>{
       if(editions.every(e=>!e.rows.length&&!e.url))body.append(action('Повторить поиск',()=>{$('infoDialog').close();lookupRows.clear();$('search').requestSubmit();},'suiteButton'));
     });
   }
+  const settledSearches=new Map();
   async function search(event){
     event.preventDefault();
     const input=$('query').value.trim();if(!input)return;
@@ -413,49 +415,82 @@ const SourceManager=(()=>{
     const seed=chosen||currentHints.find(t=>normalized(t).includes(normalizeTitle(input)))||knownTitle(input)||{title:input};
     const query=chosen&&input.includes(' / ')?chosen.title:input;
     const list=enabled(), token=++generation;
-    $('query').value=query;hideHints();$('query').blur();clearOverview();prepareTitlePanel();
+    const cacheKey=JSON.stringify([normalizeTitle(query),normalizeTitle(seed.title),list.map(s=>s.name)]);
+    const cached=settledSearches.get(cacheKey);
+    const catalogEntries=window.GitHubCatalog?.entries(query,true)||[];
+    const hits=new Map(catalogEntries.map(entry=>[editionId(entry.s,entry.t),entry]));
+    const catalogKeys=new Set(hits.keys());
+    function addHits(entries){
+      for(const entry of entries){
+        const key=editionId(entry.s,entry.t);
+        if(!catalogKeys.has(key))hits.set(key,entry);
+      }
+    }
+    if(cached&&Date.now()-cached.at<90000)addHits(cached.hits);
+    $('query').value=query;hideHints();$('query').blur();clearOverview();
+    if(hits.size){
+      revealTitlePanel();$('titlePanel').classList.remove('revealed');
+    }else prepareTitlePanel();
     $('personalHome').hidden=true;$('support').hidden=true;$('homeShortcuts').hidden=true;$('welcome').hidden=true;$('resultsHeading').hidden=false;
     const results=$('results'), count=$('count');
     results.replaceChildren();count.textContent='Ищем по источникам…';
     count.classList.add('searching');
     if(!list.length){count.classList.remove('searching');count.textContent='Источники выключены';revealTitlePanel();
       results.append(action('Настроить источники',showSettings,'suiteButton'));return;}
-    const hits=window.GitHubCatalog?.entries(query,true)||[],first=new Map(),errors=new Map();
+    const first=new Map(),errors=new Map(),cards=new Map();
     let aliasResult=null,completed=0,timer=0,searchComplete=false;
     const filteredDocs=new Map();
     function paint(){
       if(token!==generation||screen!=='home')return;
-      const groups=searchWorks(hits,query,aliasResult?.metadata);
+      const groups=searchWorks(hits.values(),query,aliasResult?.metadata);
       for(const work of groups){const cache=filteredDocs.get(work.t.title);if(cache){work.filterMeta=cache.filterMeta;work.editions=cache.editions;}}
       const shown=groups.filter(work=>(!window.Experience||Experience.catalogFormat(work.t,work))&&(!window.SearchPlus||SearchPlus.accept(work.t,work)));
       window.SearchPlus?.results(shown);
-      results.replaceChildren();
+      const active=new Set();
+      let previous=null;
       for(const work of shown){
         if(work.exact)work.metadata=aliasResult?.metadata;
         work.pendingSearch=!searchComplete;
-        const card=text('section','','card multiWork');
-        const cover=text('span','','matchCover'), layout=action('',()=>openWork(work),'matchLayout browseResultButton');
-        layout.setAttribute('aria-label','Открыть '+work.t.title);
-        layout.dataset.access='3';
-        layout.append(cover,text('span',work.t.title,'matchTitle'));
+        let key=work.canonicalId||work.t.canonicalId||work.t.title;
+        if(active.has(key))key+='|'+work.entries.map(entry=>editionId(entry.s,entry.t)).join(',');
+        active.add(key);
+        let view=cards.get(key);
+        if(!view){
+          const card=text('section','','card multiWork');
+          const cover=text('span','','matchCover'), title=text('span','','matchTitle');
+          const layout=action('',()=>openWork(view.work),'matchLayout browseResultButton');
+          layout.dataset.access='3';
+          layout.append(cover,title);card.append(layout);
+          view={card,layout,cover,title};cards.set(key,view);
+        }
+        view.work=work;
+        if(view.title.textContent!==work.t.title){
+          view.title.textContent=work.t.title;
+          view.layout.setAttribute('aria-label','Открыть '+work.t.title);
+        }
         const covers=work.entries.map(({s,t})=>coverLocation(t.coverSmall||t.cover,s.ref)).filter(Boolean);
-        paintCover(cover,{...work.t,cover:work.t.cover||work.metadata?.cover,alternateCovers:covers},work.coverSource);
-        card.append(layout);results.append(card);
+        paintCover(view.cover,{...work.t,cover:work.t.cover||work.metadata?.cover,alternateCovers:covers},work.coverSource);
+        const next=previous?previous.nextElementSibling:results.firstElementChild;
+        if(next!==view.card)results.insertBefore(view.card,next);
+        previous=view.card;
       }
+      for(const [key,view] of cards)if(!active.has(key)){view.card.remove();cards.delete(key);}
       if(shown.length)revealTitlePanel();
       return shown.length;
     }
-    function repaint(){if(!timer)timer=setTimeout(()=>{timer=0;paint();},180);}
-    const main=Promise.all(list.map(async s=>{
+    function repaint(){if(!timer)timer=setTimeout(()=>{timer=0;paint();},cards.size?100:0);}
+    if(hits.size)paint();
+    const main=limited(list,async s=>{
+      if(controller.signal.aborted)return;
       try{
         const rows=await deadline(lookup(s,query,controller.signal),16000);
         first.set(s,rows);
-        hits.push(...rows.map(t=>({t,s})));
+        addHits(rows.map(t=>({t,s})));
         rememberStatus(s,null,true);
       }catch(error){if(!controller.signal.aborted){errors.set(s,error);rememberStatus(s,error,true);}}
       if(token!==generation||screen!=='home')return;
       completed++;count.textContent='Проверено '+completed+' из '+list.length;repaint();
-    }));
+    },4);
     const aliasesJob=aliases(query,seed).catch(()=>({terms:[query],metadata:null}));
     const [expanded]=await Promise.all([aliasesJob,main]);
     if(token!==generation||screen!=='home')return;
@@ -464,19 +499,25 @@ const SourceManager=(()=>{
     const terms=expanded.terms.filter(name=>normalizeTitle(name)!==normalizeTitle(query)).slice(0,4);
     if(terms.length){
       count.textContent='Ищем по альтернативным названиям…';
-      await Promise.all(list.filter(s=>!errors.has(s)&&!(first.get(s)||[]).some(t=>sameWork(t,named))).map(async s=>{
-        try{hits.push(...await deadline(findMatches(s,terms,named,controller.signal),16000));repaint();}catch{}
-      }));
+      await limited(list.filter(s=>!errors.has(s)&&!(first.get(s)||[]).some(t=>sameWork(t,named))),async s=>{
+        if(controller.signal.aborted)return;
+        try{addHits(await deadline(findMatches(s,terms,named,controller.signal),16000));repaint();}catch{}
+      },4);
     }
     if(token!==generation||screen!=='home')return;
     clearTimeout(timer);
     if(window.SearchPlus?.hasFilters()){
       count.textContent='Сверяем фильтры…';
-      const items=searchWorks(hits,query,aliasResult?.metadata);await SearchPlus.enrich(items);
+      const items=searchWorks(hits.values(),query,aliasResult?.metadata);await SearchPlus.enrich(items);
       if(token!==generation||screen!=='home')return;
       for(const work of items)filteredDocs.set(work.t.title,work);
     }
     searchComplete=true;
+    if(hits.size){
+      settledSearches.delete(cacheKey);
+      settledSearches.set(cacheKey,{at:Date.now(),hits:[...hits.values()].slice(0,160)});
+      if(settledSearches.size>12)settledSearches.delete(settledSearches.keys().next().value);
+    }
     const total=paint();
     count.classList.remove('searching');
     count.textContent=total?total+' тайтл(ов) · '+(list.length-errors.size)+' из '+list.length+' источников ответили':'Совпадений нет';
@@ -493,7 +534,7 @@ const SourceManager=(()=>{
     }
     const last=latestReading(named);
     if(last&&readingSource(last)&&total){
-      const matched=mergeHits(hits,query).find(work=>sameWork(work.t,named));
+      const matched=mergeHits(hits.values(),query).find(work=>sameWork(work.t,named));
       if(matched){
         overviewOf(matched);
         const resume=$('savedContinue');resume.hidden=false;resume.textContent='Продолжить';
@@ -737,7 +778,7 @@ const SourceManager=(()=>{
     tools.append(action('Проверить все',async()=>{
       await checks(true);for(const s of all())drawStatus(s.name);
     },'suiteButton'),action('Обновить список',async()=>{
-      searchCache.clear();lookupRows.clear();settings();await checks(true);for(const s of all())drawStatus(s.name);
+      searchCache.clear();settledSearches.clear();lookupRows.clear();settings();await checks(true);for(const s of all())drawStatus(s.name);
     },'suiteButton'));body.append(tools);
     for(const [index,name] of order().entries()){
       const source=all().find(s=>s.name===name);

@@ -25,6 +25,7 @@ public class Reader extends Activity {
     }
     android.widget.LinearLayout sitePanel;
     WebView siteView;
+    private Runnable siteLoadDeadline;
     final Map<String,String> imageErrors=Collections.synchronizedMap(new LinkedHashMap<String,String>(){
         protected boolean removeEldestEntry(Map.Entry<String,String> entry){return size()>100;}
     });
@@ -214,7 +215,7 @@ public class Reader extends Activity {
             c.setInstanceFollowRedirects(false); c.setConnectTimeout(7000); c.setReadTimeout(11000);
             String remoteHost=url.getHost().toLowerCase(Locale.ROOT);
             boolean publicApi=remoteHost.equals("api.mangadex.org")||remoteHost.equals("kitsu.app")&&url.getPath().startsWith("/api/");
-            c.setRequestProperty("User-Agent",publicApi?"MangaShelf/2.1.0 (Android)":"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36");
+            c.setRequestProperty("User-Agent",publicApi?"MangaShelf/2.1.1 (Android)":"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36");
             if(publicApi)c.setRequestProperty("Accept",remoteHost.equals("kitsu.app")?"application/vnd.api+json":"application/json");
             if(ref!=null&&ref.startsWith("https://"))c.setRequestProperty("Referer",ref);
             if("1".equals(site))c.setRequestProperty("Site-Id",site);
@@ -610,17 +611,58 @@ public class Reader extends Activity {
         bar.addView(home,left);
         bar.addView(back,new android.widget.LinearLayout.LayoutParams(0,-2,1));
         sitePanel.addView(bar);
+        android.widget.LinearLayout siteNotice=new android.widget.LinearLayout(this);
+        siteNotice.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        siteNotice.setPadding(dp(12),0,dp(12),dp(6));
+        android.widget.TextView siteMessage=new android.widget.TextView(this);
+        siteMessage.setTextColor(darkTheme?0xfff2f2f4:0xff19191d);
+        siteNotice.addView(siteMessage,new android.widget.LinearLayout.LayoutParams(0,-2,1));
+        android.widget.Button retry=siteAction("Повторить",false);
+        retry.setMinHeight(dp(48));siteNotice.addView(retry);
+        siteNotice.setVisibility(android.view.View.GONE);
+        sitePanel.addView(siteNotice);
         siteView=new WebView(this);
         siteView.getSettings().setJavaScriptEnabled(true);siteView.getSettings().setDomStorageEnabled(true);
         siteView.getSettings().setAllowContentAccess(false);siteView.getSettings().setAllowFileAccess(false);
-        siteView.setWebViewClient(new WebViewClient(){
+        final WebView browser=siteView;
+        browser.setWebViewClient(new WebViewClient(){
             boolean attempted=false;
-            public void onPageFinished(WebView v,String page){
-                if(!login||attempted||!android.net.Uri.parse(url).getHost().equalsIgnoreCase(android.net.Uri.parse(page).getHost()))return;
+            String address=url;
+            final Runnable deadline=()->{
+                if(siteView!=browser)return;
+                browser.stopLoading();
+                showError("Страница загружается слишком долго.");
+            };
+            private void showError(String message){
+                if(siteView!=browser)return;
+                browser.removeCallbacks(deadline);
+                siteMessage.setText(message);
+                siteNotice.setVisibility(android.view.View.VISIBLE);
+                retry.setOnClickListener(v->browser.loadUrl(address));
+            }
+            @Override public void onPageStarted(WebView v,String page,android.graphics.Bitmap icon){
+                address=page;
+                siteNotice.setVisibility(android.view.View.GONE);
+                browser.removeCallbacks(deadline);
+                siteLoadDeadline=deadline;
+                browser.postDelayed(deadline,35000);
+            }
+            @Override public void onPageCommitVisible(WebView v,String page){
+                if(page.equals(address))browser.removeCallbacks(deadline);
+            }
+            @Override public void onPageFinished(WebView v,String page){
+                if(page.equals(address))browser.removeCallbacks(deadline);
+                if(!login||attempted||!Uri.parse(url).getHost().equalsIgnoreCase(Uri.parse(page).getHost()))return;
                 attempted=true;
                 try(InputStream in=getAssets().open("login.js");java.util.Scanner scanner=new java.util.Scanner(in,"UTF-8")){
                     scanner.useDelimiter("\\A");if(scanner.hasNext())v.evaluateJavascript(scanner.next(),null);
                 }catch(IOException ignored){}
+            }
+            @Override public void onReceivedError(WebView v,WebResourceRequest request,WebResourceError error){
+                if(request.isForMainFrame())showError("Не удалось загрузить страницу. Проверьте подключение.");
+            }
+            @Override public void onReceivedHttpError(WebView v,WebResourceRequest request,WebResourceResponse error){
+                if(request.isForMainFrame())showError("Источник вернул ошибку HTTP "+error.getStatusCode()+".");
             }
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !publicWebUri(r.getUrl());}
         });
@@ -639,6 +681,8 @@ public class Reader extends Activity {
     void closeSite(){closeSite(true);}
     void closeSite(boolean notify){
         ((android.view.ViewGroup)sitePanel.getParent()).removeView(sitePanel);
+        if(siteLoadDeadline!=null)siteView.removeCallbacks(siteLoadDeadline);
+        siteLoadDeadline=null;
         sitePanel.removeView(siteView);siteView.destroy();sitePanel=null;siteView=null;
         android.webkit.CookieManager.getInstance().flush();
         web.evaluateJavascript("window.statsExternal?.(false)",null);
@@ -796,5 +840,5 @@ public class Reader extends Activity {
         super.onPause();
     }
     @Override public void onBackPressed(){if(sitePanel!=null){if(siteView.canGoBack())siteView.goBack();else closeSite();}else web.evaluateJavascript("back()",null);}
-    @Override public void onDestroy(){for(FutureTask<Void> task:catalogJobs.values())task.cancel(true);catalogJobs.clear();catalogWorkers.shutdownNow();workers.shutdownNow();releaseWorker.shutdownNow();if(offline!=null)offline.close();web.destroy();super.onDestroy();}
+    @Override public void onDestroy(){for(FutureTask<Void> task:catalogJobs.values())task.cancel(true);catalogJobs.clear();catalogWorkers.shutdownNow();workers.shutdownNow();releaseWorker.shutdownNow();if(sitePanel!=null)closeSite(false);if(offline!=null)offline.close();web.destroy();super.onDestroy();}
 }

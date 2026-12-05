@@ -311,3 +311,12 @@ body:not(:has(#reader:not([hidden]).immersive))::before{
 .linkPreview .suiteButton,.linkPreview .suitePrimary{margin:4px 5px 4px 0}
 
 .githubNotes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;overflow:auto}
+
+#details .detailHero{gap:10px;margin-bottom:10px}
+#details .detailHero h1{font-size:clamp(23px,5.8vw,36px);margin-bottom:4px}
+#details #detailRead{gap:6px;margin-block:8px}
+.readerTapHint{
+  position:fixed;inset:auto max(14px,var(--safe-right)) calc(64px + var(--safe-bottom)) max(14px,var(--safe-left));
+  z-index:12;max-width:28rem;margin-inline:auto;padding:10px 12px;border-radius:12px;
+  background:var(--surface);color:var(--ink);text-align:center;pointer-events:none;box-shadow:0 2px 12px #0005;
+}
