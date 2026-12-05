@@ -29,13 +29,17 @@ jobs:
           node --test tests/core.cjs tests/github.cjs
           node tests/browser.cjs
           node tests/redesign.cjs
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
       - name: Compile Android with an ephemeral test key
         env:
           MANGASHELF_KEYSTORE: ${{ runner.temp }}/mangapolka-ci.p12
           MANGASHELF_KEY_PASSWORD: disposable-test-key
           APK_OUTPUT: ${{ runner.temp }}/MangaPolka-test.apk
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/.android/sdk}}"
           bash build.sh
           unzip -Z1 "$APK_OUTPUT" | python3 -c 'import sys; assert not any("chief-reader.webp" in line or "chief-reader-url.txt" in line for line in sys.stdin)'
   release:
@@ -56,6 +60,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
       - name: Sign and generate the update manifest
         env:
           KEYSTORE_B64: ${{ secrets.MANGAPOLKA_KEYSTORE_B64 }}
@@ -75,7 +83,7 @@ jobs:
           export MANGASHELF_KEYSTORE="$RUNNER_TEMP/mangapolka-release.p12"
           trap 'rm -f "$MANGASHELF_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$MANGASHELF_KEYSTORE"
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/.android/sdk}}"
           mkdir -p "$RUNNER_TEMP/release"
           export APK_OUTPUT="$RUNNER_TEMP/release/MangaPolka.apk"
           bash build.sh
