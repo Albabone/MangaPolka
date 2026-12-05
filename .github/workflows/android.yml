@@ -1,0 +1,92 @@
+name: Android CI and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify shared logic and browser flows
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mangapolka-tests" --no-audit --no-fund playwright@1.58.2
+          export NODE_PATH="$RUNNER_TEMP/mangapolka-tests/node_modules"
+          "$RUNNER_TEMP/mangapolka-tests/node_modules/.bin/playwright" install --with-deps chromium
+          node --test tests/core.cjs tests/github.cjs
+          node tests/browser.cjs
+          node tests/redesign.cjs
+      - name: Compile Android with an ephemeral test key
+        env:
+          MANGASHELF_KEYSTORE: ${{ runner.temp }}/mangapolka-ci.p12
+          MANGASHELF_KEY_PASSWORD: disposable-test-key
+          APK_OUTPUT: ${{ runner.temp }}/MangaPolka-test.apk
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          bash build.sh
+          unzip -Z1 "$APK_OUTPUT" | python3 -c 'import sys; assert not any("chief-reader.webp" in line or "chief-reader-url.txt" in line for line in sys.stdin)'
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Sign and generate the update manifest
+        env:
+          KEYSTORE_B64: ${{ secrets.MANGAPOLKA_KEYSTORE_B64 }}
+          MANGASHELF_KEY_PASSWORD: ${{ secrets.MANGAPOLKA_KEYSTORE_PASSWORD }}
+          MANGASHELF_KEY_ALIAS: ${{ vars.MANGAPOLKA_KEY_ALIAS }}
+          MANGAPOLKA_RELEASE_REPO: ${{ github.repository }}
+          MANGAPOLKA_CATALOG_REPO: ${{ vars.MANGAPOLKA_CATALOG_REPO }}
+          REQUIRE_SIGNING_KEY: '1'
+          SIGNER_SHA256: a23747012483a2ba3443e922139d2f8ed5cf885a0b91a37581992daa3f700b88
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64"
+          test -n "$MANGASHELF_KEY_PASSWORD"
+          test -n "$MANGASHELF_KEY_ALIAS"
+          test -n "$MANGAPOLKA_CATALOG_REPO"
+          umask 077
+          export MANGASHELF_KEYSTORE="$RUNNER_TEMP/mangapolka-release.p12"
+          trap 'rm -f "$MANGASHELF_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$MANGASHELF_KEYSTORE"
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          mkdir -p "$RUNNER_TEMP/release"
+          export APK_OUTPUT="$RUNNER_TEMP/release/MangaPolka.apk"
+          bash build.sh
+          unzip -Z1 "$APK_OUTPUT" | python3 -c 'import sys; assert not any("chief-reader.webp" in line or "chief-reader-url.txt" in line for line in sys.stdin)'
+          python tools/release.py "$APK_OUTPUT" "$RUNNER_TEMP/release/update.json" \
+            --tools "$ANDROID_HOME/build-tools/35.0.0" --tag "$GITHUB_REF_NAME" --signer "$SIGNER_SHA256"
+      - name: Publish APK and verified manifest together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/release/MangaPolka.apk" "$RUNNER_TEMP/release/update.json" \
+            --verify-tag --draft --title "МангаПолка $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

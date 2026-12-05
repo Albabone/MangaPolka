@@ -1,0 +1,216 @@
+'use strict';
+
+const GitHubCatalog=(()=>{
+  const names=['sources','manga','alternatives','blocked'];
+  const settings='mangaGitHubCatalogRepo', cacheKey='mangaGitHubCatalogSnapshotV1';
+  const repoPattern=/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+  const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  const id=/^[a-z0-9][a-z0-9-]{0,79}$/;
+  const digest=/^[a-f0-9]{64}$/;
+  const day=86400000;
+  let repo=localStorage.getItem(settings)||window.App?.catalogRepository?.()||'';
+  let store=readStore(), running=null, at=0;
+  let revision=0;
+  function readStore(){try{return JSON.parse(localStorage.getItem(cacheKey)||'{}')||{};}catch{return {};}}
+  function validRepo(value){return repoPattern.test(value);}
+  function string(value,length){return typeof value==='string'&&value.length>0&&value.length<=length;}
+  function validate(doc){
+    if(names.some(key=>!Array.isArray(doc[key])||doc[key].length>(key==='sources'||key==='blocked'?32:1500)))
+      throw Error('Неверная структура каталога.');
+    const sources=new Map(),works=new Set(),routes=new Set(),issues=new Set();
+    for(const source of doc.sources){
+      if(!id.test(source?.id||'')||sources.has(source.id)||!string(source.name,60))
+        throw Error('Неверный источник каталога.');
+      sources.set(source.id,source);
+    }
+    for(const item of doc.manga){
+      if(!id.test(item?.id||'')||works.has(item.id)||!string(item.title,250)||
+          !/[А-Яа-яЁё]/.test(item.title)||!Array.isArray(item.names)||item.names.length>24||
+          !item.names.every(name=>string(name,250)))throw Error('Неверные метаданные произведения.');
+      works.add(item.id);
+    }
+    for(const row of doc.alternatives){
+      const key=row?.manga+'|'+row?.source+'|'+row?.remoteId;
+      if(!works.has(row?.manga)||sources.get(row.source)?.id!=='mangadex'||routes.has(key)||
+          !uuid.test(row.remoteId||'')||row.url!=='https://mangadex.org/title/'+row.remoteId||
+          row.language!=='ru'||!uuid.test(row.sampleChapter||'')||!Number.isSafeInteger(row.chapterCount)||
+          row.chapterCount<1||!Number.isFinite(Date.parse(row.checkedAt)))throw Error('Альтернативная ссылка не прошла проверку.');
+      routes.add(key);
+    }
+    for(const row of doc.blocked){
+      if(!sources.has(row?.source)||issues.has(row.source)||!string(row.reason,200)||!Number.isFinite(Date.parse(row.checkedAt)))
+        throw Error('Неверный статус источника.');
+      issues.add(row.source);
+    }
+    return doc;
+  }
+  async function sha(raw){
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));
+    return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+  }
+  async function fetchSnapshot(fetchText){
+    const first=await fetchText('version.json',8192), manifest=JSON.parse(first);
+    if(manifest.schema!==1||!Number.isSafeInteger(manifest.version)||manifest.version<1||
+        !Number.isFinite(Date.parse(manifest.publishedAt))||names.some(name=>!digest.test(manifest.files?.[name+'.json']||'')))
+      throw Error('Неверная версия каталога.');
+    const pairs=await Promise.all(names.map(async name=>{
+      const file=name+'.json',raw=await fetchText(file,350000);
+      if(await sha(raw)!==manifest.files[file])throw Error('Контрольная сумма каталога не совпадает.');
+      return [name,JSON.parse(raw)];
+    }));
+    return {version:manifest.version,doc:validate(Object.fromEntries(pairs))};
+  }
+  function save(next){localStorage.setItem(cacheKey,JSON.stringify(next));store=next;}
+  function current(){
+    if(store.repo!==repo)return null;
+    return (store.rollback?store.previous:store.active)||null;
+  }
+  function adopt(snapshot,force=false){
+    const existing=store.repo===repo?store:{repo};
+    if(snapshot.version<(existing.active?.version||0))throw Error('Удалённая версия каталога устарела.');
+    if(snapshot.version===existing.active?.version){
+      if(JSON.stringify(snapshot.doc)!==JSON.stringify(existing.active.doc))
+        throw Error('Данные каталога изменены без новой версии.');
+      if(force&&existing.rollback)save({...existing,rollback:false});
+      return current()?.version;
+    }
+    save({repo,active:snapshot,previous:existing.active||null,rollback:false});
+    return snapshot.version;
+  }
+  function refresh(force=false){
+    if(!validRepo(repo))return Promise.reject(Error('Укажите публичный репозиторий каталога.'));
+    if(running)return running;
+    if(!force&&Date.now()-at<day)return Promise.resolve(current()?.version);
+    const target=repo, stamp=revision;
+    at=Date.now();
+    const base='https://raw.githubusercontent.com/'+target+'/main/';
+    const task=fetchSnapshot(async (name,limit)=>{
+      const response=await request(base+name);
+      if(response.url!==base+name||new TextEncoder().encode(response.body).length>limit)
+        throw Error('Ответ каталога не прошёл проверку.');
+      return response.body;
+    }).then(snapshot=>{
+      if(stamp!==revision)throw Error('Репозиторий каталога был изменён.');
+      return adopt(snapshot,force);
+    }).finally(()=>{if(running===task)running=null;});
+    running=task;
+    return task;
+  }
+  function configure(value){
+    if(!validRepo(value))return false;
+    if(repo!==value){repo=value;revision++;at=0;running=null;}
+    localStorage.setItem(settings,value);
+    return true;
+  }
+  function matching(query,exact){
+    const key=normalizeTitle(query),doc=current()?.doc;
+    return !doc||!key?[]:doc.manga.filter(m=>[m.title,...m.names].some(name=>{
+      const normalized=normalizeTitle(name);
+      return exact?normalized===key:normalized.includes(key);
+    })).slice(0,20);
+  }
+  function entries(t,partial=false){
+    const doc=current()?.doc;
+    if(!doc||typeof SourceManager==='undefined')return [];
+    const query=typeof t==='string'?t:t.title;
+    const matches=partial?matching(query,false):doc.manga.filter(work=>SourceManager.sameWork(t,work));
+    const map=new Map(matches.map(work=>[work.id,work]));
+    const adapters=SourceManager.enabled();
+    return doc.alternatives.flatMap(row=>{
+      const work=map.get(row.manga),s=adapters.find(source=>source.name==='MangaDex');
+      if(!work||!s)return [];
+      return [{s,t:{title:work.title,names:work.names,year:work.year,format:work.format,
+        id:row.remoteId,mangaDexId:row.remoteId,languages:['ru']}}];
+    }).slice(0,30);
+  }
+  function metadata(query){return matching(query,true).map(m=>({...m,catalogHint:true}));}
+  function issue(name){
+    const doc=current()?.doc;
+    const source=doc?.sources.find(item=>item.name===name);
+    return source?doc.blocked.find(row=>row.source===source.id):null;
+  }
+  function rollback(){
+    if(store.repo!==repo||!store.previous)return false;
+    save({...store,rollback:true});return true;
+  }
+  return {fetchSnapshot,adopt,configure,refresh,current,entries,metadata,issue,rollback,validRepo,repo:()=>repo,
+    results:query=>matching(query,false),canRollback:()=>store.repo===repo&&!!store.previous&&!store.rollback};
+})();
+window.GitHubCatalog=GitHubCatalog;
+
+(()=>{
+  if(!window.App?.checkRelease)return;
+  let cached;
+  function readRelease(){try{return JSON.parse(App.cachedRelease()||'null');}catch{return null;}}
+  cached=readRelease();
+  let active=null;
+  function render(status){
+    if(!active?.body.isConnected)return;
+    const {info,releaseField,install,note}=active;
+    const result=cached?.repo===releaseField.value.trim()?cached:null;
+    info.replaceChildren();
+    install.hidden=!result?.available;
+    if(result){
+      info.append(text('p',result.available?'Доступна версия '+result.version:'Установлена актуальная версия.','note'));
+      if(result.notes)info.append(text('p',result.notes,'githubNotes'));
+    }
+    if(status!==undefined)note.textContent=status;
+  }
+  function field(label,value){
+    const el=document.createElement('label');
+    el.className='readerOption';
+    const input=document.createElement('input');
+    input.type='text';input.value=value;input.placeholder='владелец/репозиторий';input.maxLength=140;
+    input.autocapitalize='none';input.spellcheck=false;input.setAttribute('aria-label',label);
+    el.append(text('span',label),input);
+    return {el,input};
+  }
+  function showPanel(){
+    openInfo('GitHub · обновления и каталог',body=>{
+      const releases=field('Репозиторий приложения',App.releaseRepository()||'');
+      const catalog=field('Репозиторий каталога',GitHubCatalog.repo());
+      const info=text('div'),note=text('p','','note'),catalogNote=text('p','','note');
+      note.setAttribute('role','status');catalogNote.setAttribute('role','status');
+      const install=action('Скачать и установить',()=>App.installRelease(),'suitePrimary');
+      const check=action('Проверить версию',()=>{
+        if(!App.useReleaseRepository(releases.input.value.trim())){render('Укажите владелец/репозиторий.');return;}
+        cached=readRelease();render('Проверяем GitHub Releases…');App.checkRelease(true);
+      },'suiteButton');
+      const rollback=action('Вернуть предыдущий каталог',()=>{
+        if(GitHubCatalog.rollback()){
+          catalogNote.textContent='Используется предыдущая копия. «Обновить каталог» вернёт последнюю.';
+          rollback.hidden=true;
+        }
+      },'suiteButton');
+      rollback.hidden=!GitHubCatalog.canRollback();
+      const refresh=action('Обновить каталог',async()=>{
+        if(!GitHubCatalog.configure(catalog.input.value.trim())){catalogNote.textContent='Укажите владелец/репозиторий.';return;}
+        catalogNote.textContent='Проверяем каталог…';refresh.disabled=true;
+        try{
+          const version=await GitHubCatalog.refresh(true);
+          catalogNote.textContent='Активен каталог № '+version+'.';
+        }catch(e){catalogNote.textContent=e.message;}finally{refresh.disabled=false;rollback.hidden=!GitHubCatalog.canRollback();}
+      },'suiteButton');
+      active={body,info,releaseField:releases.input,install,note};
+      releases.input.oninput=()=>render('');
+      body.append(releases.el,check,note,info,install,catalog.el,refresh,rollback,catalogNote);
+      if(GitHubCatalog.current())catalogNote.textContent='Активен каталог № '+GitHubCatalog.current().version+'.';
+      render();
+    });
+  }
+  window.githubReleaseEvent=(kind,payload)=>{
+    if(kind==='checked'){cached=JSON.parse(payload);render('');return;}
+    render(payload);
+  };
+  window.showGitHubPanel=showPanel;
+  function poll(){
+    if(document.hidden||navigator.onLine===false)return;
+    const repo=App.releaseRepository();
+    if(repo&&App.useReleaseRepository(repo))App.checkRelease(false);
+    if(GitHubCatalog.repo())GitHubCatalog.refresh().catch(()=>{});
+  }
+  setTimeout(poll,1200);
+  setInterval(poll,60*60000);
+  document.addEventListener('visibilitychange',poll);
+  window.addEventListener('online',poll);
+})();

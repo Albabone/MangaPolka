@@ -1,0 +1,6 @@
+.build/
+*.apk
+*.p12
+*.jks
+node_modules/
+__pycache__/
