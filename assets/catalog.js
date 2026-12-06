@@ -61,7 +61,7 @@ const Catalog=(()=>{
     const score=Number(r.score)||null;
     const votes=(r.rates_scores_stats||[]).reduce((sum,x)=>sum+(Number(x.value)||0),0);
     return {id:Number(r.id),title:r.russian||r.name,names:strings([r.name,r.russian,r.english,r.japanese,r.synonyms,r.license_name_ru]),
-      cover:abs(r.image?.original,host),coverSmall:abs(r.image?.preview||r.image?.x96,host),kind:r.kind,status:r.status,score,votes,genres,
+      cover:abs(r.image?.original,host),coverSmall:abs(r.image?.preview||r.image?.x96,host),kind:r.kind,status:r.status,score,votes,genres,contentRating:r.rating,popularityCount:(r.rates_statuses_stats||[]).reduce((sum,x)=>sum+(Number(x.value)||0),0),
       summary:String(r.description||'').replace(/\[[^\]]+\]/g,'').slice(0,850),
       year:Number(r.aired_on?.slice(0,4))||null,aired:r.aired_on,chapters:Number(r.chapters)||null};
   }

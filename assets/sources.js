@@ -312,7 +312,7 @@ function cleanReadingTitle(t){
 const sources=[];
 const searchCache=new Map();
 function lookup(s,q,signal){
-  const key=s.name+'|'+normalizeTitle(q),now=Date.now(),hit=searchCache.get(key);
+  const key=s.name+'|'+Number(!!window.SearchPlus?.adultEnabled())+'|'+normalizeTitle(q),now=Date.now(),hit=searchCache.get(key);
   if(hit&&now-hit.time<90000&&(!hit.signal||hit.signal===signal))return hit.promise;
   const search=async()=>{
     if(signal?.aborted)throw new DOMException('Поиск отменён','AbortError');

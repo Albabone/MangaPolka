@@ -36,7 +36,7 @@ const re={name:'ReManga',ref:'https://remanga.org/',
   async search(q,signal){let r=await json(remAPI+'/search/?query='+enc(q)+'&count=12&field=titles',this.ref,'',signal);
     let data=r.content??r.results??r.data;let rows=Array.isArray(data)?data:data?.titles??data?.results??data?.items;
     if(!Array.isArray(rows))throw Error('Не распознан список ReManga');
-    return rows.map(x=>x.title&&typeof x.title==='object'?x.title:x).filter(x=>!excludedFormat(x)&&x.is_forbidden!==true).map(x=>({id:x.dir||x.slug,count:x.count_chapters||x.chapters_count,title:x.main_name||x.rus_name||x.secondary_name||x.en_name,names:strings([x.rus_name,x.en_name,x.secondary_name,x.another_name?.split?.(/\s+\/\s+/)]),...metadata(x,this.ref),...publication(x.issue_year,x.type)}));},
+    return rows.map(x=>x.title&&typeof x.title==='object'?x.title:x).filter(x=>!excludedFormat(x)&&x.is_forbidden!==true).map(x=>({id:x.dir||x.slug,lastChapterAt:x.new_chapter_date,sourceGenres:(Array.isArray(x.genres)?x.genres:[]).map(g=>g.name||g).filter(g=>typeof g==='string'),count:x.count_chapters||x.chapters_count,title:x.main_name||x.rus_name||x.secondary_name||x.en_name,names:strings([x.rus_name,x.en_name,x.secondary_name,x.another_name?.split?.(/\s+\/\s+/)]),...metadata(x,this.ref),...publication(x.issue_year,x.type)}));},
   async editions(t){
     const info=await reMangaWork(t,this.ref);
     const branches=(info.branches||[]).filter(branch=>branch.id&&!unavailableReManga(branch)).slice(0,8);

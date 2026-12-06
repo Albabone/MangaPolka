@@ -12,7 +12,7 @@ async function main(){
     const errors=[];
     page.on('pageerror',error=>errors.push(String(error)));
     const snapshot={};
-    for(const name of ['sources','manga','alternatives','blocked','version'])
+    for(const name of ['sources','manga','alternatives','blocked','tags','version'])
       snapshot[name+'.json']=await fs.readFile(path.join(catalogDir,name+'.json'),'utf8');
     await page.route(origin+'/**',async route=>{
       const name=path.basename(new URL(route.request().url()).pathname);

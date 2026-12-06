@@ -2,7 +2,7 @@
 
 const libAPI='https://api.cdnlibs.org/api/manga';
 const lib={name:'MangaLib',ref:'https://mangalib.me/',
-  async search(q,signal){let r=await json(libAPI+'?site_id%5B%5D=1&q='+enc(q),this.ref,'1',signal);return r.data.filter(x=>!excludedFormat(x)&&(!x.site_id||Number(x.site_id)===1)).map(x=>({id:x.slug_url,...publication(x.releaseDate||x.release_date,x.type),ratingScale:Number(x.rating?.bestRating??x.rating?.max??10),rating:tenPointRating(x.rating?.average,x.rating?.bestRating??x.rating?.max??10,x.rating?.votes),count:x.chapters_count,title:x.rus_name||x.name,cover:x.cover?.default||x.cover?.md,names:strings([x.name,x.eng_name,x.otherNames,x.other_names])}));},
+  async search(q,signal){let r=await json(libAPI+'?site_id%5B%5D=1&q='+enc(q),this.ref,'1',signal);return r.data.filter(x=>!excludedFormat(x)&&(!x.site_id||Number(x.site_id)===1)).map(x=>({id:x.slug_url,...publication(x.releaseDate||x.release_date,x.type),ratingScale:Number(x.rating?.bestRating??x.rating?.max??10),rating:tenPointRating(x.rating?.average,x.rating?.bestRating??x.rating?.max??10,x.rating?.votes),votes:Number(x.rating?.votes)||null,lastChapterAt:x.last_chapter_at,sourceGenres:(Array.isArray(x.genres)?x.genres:[]).map(g=>g.name||g).filter(g=>typeof g==='string'),count:x.chapters_count,title:x.rus_name||x.name,cover:x.cover?.default||x.cover?.md,names:strings([x.name,x.eng_name,x.otherNames,x.other_names])}));},
   async chapters(t){let base=libAPI+'/'+enc(t.id);let r=await json(base+'/chapters',this.ref,'1');
     if(!t.rating&&r.data.length)try{
       const info=(await json(base+'?fields%5B%5D=rating',this.ref,'1')).data;

@@ -28,7 +28,8 @@ async function main(){
       try{return request.fulfill({contentType:type+'; charset=utf-8',body:await fs.readFile(path.join(assets,name))});}
       catch{return request.fulfill({status:404});}
     });
-    await page.addInitScript(()=>{
+    const hasPhoto=await fs.access(path.join(assets,'chief-reader.webp')).then(()=>true,()=>false);
+    await page.addInitScript(hasPhoto=>{
       if(!localStorage.getItem('readingHistory')){
         const title='Читать Fairy Tail: 100 Years Quest (Хвост Феи: 100-летний квест) — Том 1. Глава 1 — Первая и лучшая гильдии';
         const snap={s:'ReadManga',id:'https://readmanga.me/example',c:'https://readmanga.me/example/vol1/1',title,
@@ -36,7 +37,7 @@ async function main(){
         localStorage.setItem('readingHistory',JSON.stringify([{key:'quest',snap,time:Date.now(),chapters:['1|1']}]));
         localStorage.setItem('savedTitles',JSON.stringify([{title:'Вагабонд',shelf:'Читаю',names:['Vagabond']}]));
       }
-      window.App={
+      window.App={hasChiefReaderPhoto:()=>hasPhoto,
         theme(){},appearance(){},readerOptions(){},readingMode(){},backupLibrary(){return true;},openChiefReader(){window.openedTelegram=true;},
         fetch(id,url){
           const chars=new URL(url);
@@ -51,7 +52,7 @@ async function main(){
           setTimeout(()=>reply(id,JSON.stringify(data),url,''),8);
         }
       };
-    });
+    },hasPhoto);
     await page.goto(origin+'/index.html');
     await page.locator('.continueRow').first().waitFor();
     assert.equal(await page.locator('.continueRow strong').first().textContent(),'Хвост Феи: 100-летний квест');
@@ -157,12 +158,14 @@ async function main(){
       getComputedStyle(cell).backgroundColor!==getComputedStyle(cell.closest('.profileActivity')).backgroundColor));
     assert.equal(await page.locator('.profileActivity .badgeList progress').count(),6);
     const photo=page.locator('#chiefReader + #chiefReaderPhoto');
-    await photo.scrollIntoViewIfNeeded();
-    await page.waitForFunction(()=>document.getElementById('chiefReaderPhoto').naturalWidth===1152);
-    const photoBounds=await photo.boundingBox();
-    const buttonBounds=await page.locator('#chiefReader').boundingBox();
-    assert(photoBounds&&buttonBounds&&photoBounds.y>=buttonBounds.y+buttonBounds.height);
-    assert(photoBounds.width<=300);
+    if(hasPhoto){
+      await photo.scrollIntoViewIfNeeded();
+      await page.waitForFunction(()=>document.getElementById('chiefReaderPhoto').naturalWidth===1152);
+      const photoBounds=await photo.boundingBox();
+      const buttonBounds=await page.locator('#chiefReader').boundingBox();
+      assert(photoBounds&&buttonBounds&&photoBounds.y>=buttonBounds.y+buttonBounds.height);
+      assert(photoBounds.width<=300);
+    }else assert(await photo.isHidden());
     await page.getByRole('link',{name:'Главный читатель',exact:true}).click();
     assert(await page.evaluate(()=>window.openedTelegram));
     if(process.env.SHOT_DIR){

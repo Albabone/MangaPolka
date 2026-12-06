@@ -68,18 +68,19 @@ const Personal=(()=>{
   }
   function model(freshSignals=signals()){
     const genres=new Map(options.liked.map(id=>[id,5])),authors=new Map(),descriptors=new Map();
-    const seeds=[];
+    const seeds=[],formats=new Map();
     const bump=(map,id,delta)=>map.set(id,(map.get(id)||0)+delta);
     for(const {t,weight} of freshSignals){
       const meta=byKey(t);
       if(!meta?.genres.length)continue;
       if(weight>0)seeds.push(meta);
+      if(meta.kind)bump(formats,meta.kind,weight);
       for(const genre of meta.genres)bump(genres,genre.id,weight/Math.sqrt(meta.genres.length));
       for(const writer of authorIndex.get(meta.id)||Catalog.cachedAuthors(meta.id)){seenAuthors.set(writer.id,writer.name);bump(authors,writer.id,weight);}
       if(weight>0)for(const word of tokens(meta.summary))bump(descriptors,word,weight);
     }
     for(const genre of options.excluded)genres.delete(genre);
-    return {genres,authors,words:new Set(top(descriptors,45).map(([word])=>word)),seeds:unique(seeds,t=>t.id)};
+    return {genres,authors,formats,words:new Set(top(descriptors,45).map(([word])=>word)),seeds:unique(seeds,t=>t.id)};
   }
   function genreName(id){return Catalog.knownGenres.get(id)?.name||'';}
   window.tasteSummary=()=>{
@@ -104,7 +105,7 @@ const Personal=(()=>{
       for(const name of titles(t))readingNames.add(normalizeTitle(name));
   }
   function hidden(t){
-    return options.dismissed.includes(t.id)||options.read.includes(t.id)||t.genres.some(g=>options.excluded.includes(g.id))
+    return (window.SearchPlus&&!SearchPlus.suitable(t))||options.dismissed.includes(t.id)||options.read.includes(t.id)||t.genres.some(g=>options.excluded.includes(g.id))
       ||titles(t).some(name=>readingNames.has(normalizeTitle(name)));
   }
   function overlap(a,b){
@@ -124,6 +125,7 @@ const Personal=(()=>{
     const writers=(authorIndex.get(t.id)||Catalog.cachedAuthors(t.id)).filter(p=>(interest.authors.get(p.id)||0)>0);
     const storyFit=overlap(tokens(t.summary),interest.words);
     const seed=seedLinks.get(t.id);
+    const formatFit=(interest.formats?.get(t.kind)||0)>0 ? 0.12 : 0;
     const measured=!!(total||interest.authors.size||interest.words.size||interest.seeds.length);
     const fit=Math.max(0,Math.min(1,Math.max(genreFit*.83,(seed?.strength||0)*.62)+Math.min(.18,writers.length*.18)+storyFit*.19-
       (total?Math.min(.24,avoid/total*.3):0)));
@@ -134,7 +136,7 @@ const Personal=(()=>{
     if(!labels.length)labels.push(popular.has(t.id)?'Популярно на Shikimori':t.score?'Высокая оценка читателей':'За пределами привычных подборок');
     const quality=(t.score||0)/10*(t.votes?Math.min(1,Math.log10(t.votes+1)/3):.72);
     return {t,fit,percent:measured&&(tagged.length||writers.length||seed)?Math.round(fit*100):null,
-      score:fit*3+quality*.85+(popular.has(t.id)?.15:0),labels,seed,genreFit};
+      score:fit*3+formatFit+quality*.85+(popular.has(t.id)?.15:0),labels,seed,genreFit};
   }
   function makeCard(t,info={},mode='title'){
     const card=text('article','','catalogCard');
@@ -243,7 +245,7 @@ const Personal=(()=>{
     let interest=model(input);
     let preferred=top(interest.genres,3).map(([id])=>id);
     if(!input.length&&!options.liked.length&&!homeData&&!options.excluded.length){
-      const initial=[...pool.values()].filter(t=>!options.dismissed.includes(t.id)&&!options.read.includes(t.id)).slice(0,10).map(t=>rank(t,interest,new Map(),popular));
+      const initial=[...pool.values()].filter(t=>(!window.SearchPlus||SearchPlus.suitable(t))&&!options.dismissed.includes(t.id)&&!options.read.includes(t.id)).slice(0,10).map(t=>rank(t,interest,new Map(),popular));
       if(initial.length)renderHome([['Рекомендуем лично вам',initial]],true);
     }
     const seedInputs=input.filter(row=>row.weight>0).sort((a,b)=>Number(readEvidence.has(ReadingStats.resolveSeriesKey(b.t)))-Number(readEvidence.has(ReadingStats.resolveSeriesKey(a.t)))).slice(0,4);
@@ -290,13 +292,16 @@ const Personal=(()=>{
       }
       return out;
     }
+    const recent=[...chaptersByTitle().values()].filter(r=>r.at>options.resetAt).sort((a,b)=>b.at-a.at)[0];
+    const latest=recent?allocate(ranked.filter(r=>r.seed?.hasRead&&normalizeTitle(r.seed.title)===normalizeTitle(recent.title)),4):[];
     const based=allocate(ranked.filter(r=>r.seed?.hasRead),6);
     const fresh=allocate(ranked.filter(r=>recentIds.has(r.t.id)&&r.t.year>=yearAgo()&&(r.t.genres.some(g=>preferred.includes(g.id))||preferred.includes(r.t.queryGenre))).sort((a,b)=>String(b.t.aired).localeCompare(String(a.t.aired))),6);
     const gems=allocate(ranked.filter(r=>gemIds.has(r.t.id)&&!popular.has(r.t.id)&&r.t.votes>=10&&r.t.votes<=3500&&r.t.score>=7.5).sort((a,b)=>b.t.score-a.t.score),6);
     const discovery=allocate(ranked.filter(r=>r.t.genres.length&&r.genreFit<.25&&r.t.score>=6.8),6);
+    const completed=allocate(ranked.filter(r=>r.t.status==='released'&&r.genreFit>0),5);
     const personal=allocate(ranked,10);
     if(!personal.length){const rescue=discovery.length?discovery:fresh.length?fresh:gems;personal.push(...rescue.splice(0,4));}
-    const groups=[['Рекомендуем лично вам',personal],['На основе прочитанного',based],['Новинки в любимых жанрах',fresh],['Скрытые жемчужины',gems],['Открыть для себя новое',discovery]];
+    const groups=[['Рекомендуем лично вам',personal],['На основе прочитанного',based],['Похожие на последнее прочитанное',latest],['Новинки в любимых жанрах',fresh],['Завершённые для вас',completed],['Скрытые жемчужины',gems],['Открыть для себя новое',discovery]];
     return groups;
   }
   function renderHome(groups,loading=false){
@@ -546,6 +551,10 @@ const Personal=(()=>{
     extra.append(relatedSlot,similarSlot);holder.append(extra);
     const retry=()=>action('Повторить',()=>renderExtras(t,s,true),'suiteButton');
     for(const slot of [relatedSlot,similarSlot])slot.append(text('p','Загружаем сведения…','note'));
+    if(!window.SearchPlus.visible(t)){
+      for(const slot of [relatedSlot,similarSlot])slot.replaceChildren(text('p','Эта подборка скрыта настройками видимости.','note'));
+      return;
+    }
     if(s===mango&&t.sourceGenres?.some(g=>/^(?:18\+|эротика|хентай|hentai|erotica)$/i.test(g))){
       relatedSlot.replaceChildren(text('p','Источник не указал связи и порядок чтения.','note'));
       const load=async()=>{
@@ -594,15 +603,30 @@ const Personal=(()=>{
       detailObserver?.disconnect();detailObserver=observer;observer.observe(similarSlot);
       return;
     }
-    let doc;
-    try{doc=await Catalog.resolve(t);}catch{
-      if(current())for(const slot of [relatedSlot,similarSlot])slot.replaceChildren(text('p','Каталог метаданных недоступен.','note'),retry());
-      return;
+    function offlineSuggestions(slot,kind){
+      const catalog=window.GitHubCatalog;
+      const matches=catalog?.metadata(t.title).filter(row=>SourceManager.sameWork(t,row))||[];
+      if(matches.length!==1)return false;
+      const source=matches[0],linked=new Set((source.related||[]).map(row=>row.work));
+      const items=new Map(catalog.current().doc.manga.map(row=>[row.id,row]));
+      const actions=[];
+      for(const row of source[kind]||[]){
+        const item=items.get(row.work);
+        if(!item||item.id===source.id||!SearchPlus.visible(item))continue;
+        if(kind==='similar'&&(linked.has(item.id)||SearchPlus.suitable(source)&&!SearchPlus.suitable(item)))continue;
+        const name=kind==='similar'?item.title:({sequel:'Продолжение',prequel:'Предыстория'}[row.kind]||'Связанное произведение')+' · '+item.title;
+        actions.push(action(name,()=>SourceManager.openWork({t:item,entries:catalog.entries(item),coverSource:metadataSource}),'suiteButton'));
+      }
+      if(actions.length)slot.replaceChildren(...actions);
+      return actions.length>0;
     }
+    let doc,failed=false;
+    try{doc=await Catalog.resolve(t);}catch{failed=true;}
     if(!current())return;
     if(!doc){
-      relatedSlot.replaceChildren(text('p','Для этого издания пока нет подтверждённых связей.','note'),retry());
-      similarSlot.replaceChildren(text('p','Пока нет проверенных рекомендаций для этого произведения.','note'),retry());
+      for(const [slot,kind] of [[relatedSlot,'related'],[similarSlot,'similar']]){
+        if(!offlineSuggestions(slot,kind))slot.replaceChildren(text('p',failed?'Каталог метаданных недоступен.':kind==='related'?'Для этого издания пока нет подтверждённых связей.':'Пока нет проверенных рекомендаций для этого произведения.','note'),retry());
+      }
       return;
     }
     lastDetail=doc;
@@ -625,7 +649,7 @@ const Personal=(()=>{
     }
     if(similar.status==='fulfilled'){
       const seedLinks=new Map(similar.value.map((t,i)=>[t.id,{title:doc.title,strength:Math.max(.35,1-i*.035)}]));
-      const profile={genres:new Map(doc.genres.map(g=>[g.id,1])),authors:new Map(),words:tokens(doc.summary),seeds:[doc]};
+      const profile={formats:new Map([[doc.kind,1]]),genres:new Map(doc.genres.map(g=>[g.id,1])),authors:new Map(),words:tokens(doc.summary),seeds:[doc]};
       let candidates=similar.value;
       if(!candidates.length&&doc.genres.length){
         try{candidates=await Catalog.list({genre:String(doc.genres[0].id),kind:doc.kind,order:'ranked',limit:'12'});}catch{}
@@ -637,10 +661,11 @@ const Personal=(()=>{
         candidates=hydrated.filter(row=>row?.genres?.length);
       }
       similarSlot.replaceChildren();
-      const docs=unique(candidates.filter(row=>row.id!==doc.id&&!Catalog.keyOf(row).some(k=>Catalog.keyOf(doc).includes(k))
+      const relatedIds=new Set(related.status==='fulfilled'?related.value.map(r=>r.t.id):[]);
+      const docs=unique(candidates.filter(row=>SearchPlus.visible(row)&&(!SearchPlus.suitable(doc)||SearchPlus.suitable(row))&&!relatedIds.has(row.id)&&row.id!==doc.id&&!Catalog.keyOf(row).some(k=>Catalog.keyOf(doc).includes(k))
         &&!options.dismissed.includes(row.id)&&!options.read.includes(row.id)
         &&(!options.excluded.length||row.genres.length&&!row.genres.some(g=>options.excluded.includes(g.id)))),row=>row.id);
-      const rows=docs.map(row=>rank(row,profile,seedLinks,new Set())).sort((a,b)=>b.score-a.score);
+      const rows=docs.map(row=>({...rank(row,profile,seedLinks,new Set()),percent:null})).sort((a,b)=>b.score-a.score);
       const items=panel('Вам может понравиться',rows,'title',8);
       if(items){
         similarSlot.append(items);
@@ -654,7 +679,7 @@ const Personal=(()=>{
             const hydrated=await Promise.all(docs.slice(0,3).map(row=>enrich({...row,catalogId:row.id},profile.authors.size>0)));
             if(!current())return;
             const updated=docs.map(row=>hydrated.find(full=>full?.id===row.id)||row)
-              .map(row=>rank(row,profile,seedLinks,new Set())).sort((a,b)=>b.score-a.score);
+              .map(row=>({...rank(row,profile,seedLinks,new Set()),percent:null})).sort((a,b)=>b.score-a.score);
             if(!items.contains(document.activeElement))items.replaceWith(panel('Вам может понравиться',updated,'title',8));
           })();
         },{rootMargin:'60px'});

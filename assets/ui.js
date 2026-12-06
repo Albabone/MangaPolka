@@ -681,8 +681,8 @@ function goHome(fromRecommendations=false){
   $('support').hidden=false;$('homeShortcuts').hidden=false;$('welcome').hidden=false;$('resultsHeading').hidden=true;show('home');
 }
 for(const brand of document.querySelectorAll('button.brand'))brand.onclick=()=>window.Experience?Experience.openHome():goHome();
-let hintsVersion=0,hintsTimer,chosen=null,currentHints=[];
-function hideHints(){++hintsVersion;clearTimeout(hintsTimer);$('suggestions').hidden=true;}
+let hintsVersion=0,hintsTimer,hintsController,chosen=null,currentHints=[];
+function hideHints(){hintsController?.abort();++hintsVersion;clearTimeout(hintsTimer);$('suggestions').hidden=true;}
 function snapCover(t){return t.savedCover||hintCover(t)||undefined;}
 function hintCover(t){
   const names=titles(t).map(normalizeTitle);
@@ -730,7 +730,8 @@ function displayHints(items,q,version){
   if(version!==hintsVersion)return;
   const box=$('suggestions');
   const term=normalizeTitle(q);
-  const choices=mergeHints(items).filter(t=>titles(t).some(n=>normalizeTitle(n).includes(term)));
+  const folded=DiscoveryIndex.fold(q);
+  const choices=mergeHints(items).filter(t=>SearchPlus.visible(t)&&(t.discoveryHint||titles(t).some(n=>DiscoveryIndex.score(folded,DiscoveryIndex.fold(n))>0)));
   currentHints=choices;
   for(const t of choices){
     const keys=new Set(titles(t).map(normalizeTitle));
@@ -748,13 +749,14 @@ function displayHints(items,q,version){
 $('query').addEventListener('input',()=>{
   hideHints();syncClear();$('suggestions').replaceChildren();chosen=null;currentHints=[];const q=$('query').value.trim();
   if(!q)return;
-  const version=hintsVersion,items=[...knownSeries];
+  const controller=new AbortController();hintsController=controller;
+  const version=hintsVersion,items=[...(window.GitHubCatalog?.results(q)||[]).map(t=>({...t,discoveryHint:true})),...knownSeries];
   displayHints(items,q,version);
   hintsTimer=setTimeout(async()=>{
     const candidates=(window.SourceManager?.enabled()||[lib,sources[2],desu,shi]).filter(s=>s!==OpenCatalogs.official).slice(0,4);
     await Promise.all(candidates.map(async source=>{
       try{
-        const rows=await lookup(source,q);
+        const rows=await lookup(source,q,controller.signal);
         if(version!==hintsVersion)return;
         items.push(...rows.map(t=>({...t,hintCover:hintImageUrl(t.cleanCover||t.cover,source.ref)})));
         displayHints(items,q,version);
@@ -1745,7 +1747,7 @@ function reportButton(source,title,chapter,page,stage,error){
   const button=action('Скопировать отчёт',async()=>{
     const code=String(error?.message||error||'').match(/HTTP\s+(\d{3})/i);
     const reason=code?'HTTP '+code[1]:accessLabels[error?.access]||(error?.siteReader?'Формат читалки сайта':transient(error)?'Ошибка сети':'Не удалось получить страницы');
-    const report=['МангаПолка 2.1.2',source.name,title.title,(chapter.v?'Том '+chapter.v+' · ':'')+chapter.label,page?'Страница '+page:null,stage+' · '+reason].filter(Boolean).join('\n').replace(/https?:\/\/\S+/gi,'[ссылка]');
+    const report=['МангаПолка 2.1.3',source.name,title.title,(chapter.v?'Том '+chapter.v+' · ':'')+chapter.label,page?'Страница '+page:null,stage+' · '+reason].filter(Boolean).join('\n').replace(/https?:\/\/\S+/gi,'[ссылка]');
     try{await navigator.clipboard.writeText(report);button.textContent='Скопировано';return;}catch{}
     const field=document.createElement('textarea');field.readOnly=true;field.value=report;field.setAttribute('aria-label','Отчёт об ошибке');
     button.after(field);field.focus();field.select();

@@ -25,11 +25,11 @@ const Experience=(()=>{
     chart:'M4 20h16 M7 16v-4 M12 16V4 M17 16V8',book:'M12 6v14 M3 5c4-1 7 0 9 2 2-2 5-3 9-2v14c-4-1-7 0-9 2-2-2-5-3-9-2z'
   };
   const sections=[['home','Главная'],['catalog','Каталог'],['saved','Моя полка'],['updates','Обновления'],['profile','Профиль']];
-  const homeLabels=['Продолжить чтение','Популярное сейчас','Рекомендуем лично вам','Новинки недели','Недавно обновлённые','Завершённые произведения','Скрытые жемчужины','Новинки в любимых жанрах','На основе прочитанного','Открыть для себя новое'];
+  const homeLabels=['Продолжить чтение','Популярное сейчас','Рекомендуем лично вам','Новинки недели','Недавно обновлённые','Завершённые произведения','Скрытые жемчужины','Новинки в любимых жанрах','На основе прочитанного','Открыть для себя новое','Завершённые для вас','Похожие на последнее прочитанное'];
   const offsets=new Map();
   const secondary=new Set(['history','guide','recommend','top','appearance','stats','interests','sourceSettings','downloads','year']);
   let view='home',profileParent='',readerBack=false,detailKey='',detailTab='chapters',shelfBatch=null,chapterBatch=null;
-  let catalogPage=0,catalogBusy=false,catalogVersion=0,catalogRequest='',catalogSeen=new Set();
+  let catalogPage=0,catalogBusy=false,catalogVersion=0,catalogRequest='',catalogSeen=new Set(),catalogCards=new Map();
   let selectShelf=false,shelfSelection=new Set();
   function icon(path){
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -185,7 +185,7 @@ const Experience=(()=>{
   }
   function beginSearch(query){
     setView('catalog');
-    catalogVersion++;catalogBusy=false;catalogPage=0;catalogRequest='';
+    catalogVersion++;catalogBusy=false;catalogPage=0;catalogRequest='';catalogCards.clear();
     $('catalogBrowse').hidden=true;$('searchHistory').hidden=true;
     settings.history=[query,...settings.history.filter(word=>normalizeTitle(word)!==normalizeTitle(query))].slice(0,12);
     saveConfig();
@@ -245,7 +245,7 @@ const Experience=(()=>{
     if(!reset&&(catalogBusy||catalogPage&&signature===catalogRequest&&!more))return;
     const keepResults=reset&&signature===catalogRequest&&box.querySelector('.browseGrid button');
     if(reset||signature!==catalogRequest){
-      catalogPage=0;catalogSeen=new Set();catalogRequest=signature;
+      catalogPage=0;catalogSeen=new Set();catalogCards.clear();catalogRequest=signature;
       if(!keepResults)box.replaceChildren(text('h2','Обзор каталога'),text('div','','browseGrid'));
     }
     const grid=box.querySelector('.browseGrid');
@@ -259,14 +259,31 @@ const Experience=(()=>{
       if(version!==catalogVersion)return;
       const candidates=data.filter(t=>catalogFormat(t)&&!catalogSeen.has(t.id));
       for(const row of candidates)catalogSeen.add(row.id);
-      if(selection.editions){
-        const groups=await Promise.all(candidates.slice(0,12).map(async t=>({t,editions:await SourceManager.findTitleEditions(t).catch(()=>[])})));
-        if(version!==catalogVersion)return;
-        if(keepResults)grid.replaceChildren();
-        for(const entry of groups.filter(work=>SearchPlus.accept(work.t,work)))grid.append(renderCatalogCard(entry.t));
-      }else{
-        if(keepResults)grid.replaceChildren();
-        for(const item of candidates.filter(t=>SearchPlus.accept(t)))grid.append(renderCatalogCard(item));
+      const groups=candidates.map(t=>({t}));
+      let next=0;
+      async function prepare(){
+        while(next<groups.length&&version===catalogVersion){
+          const group=groups[next++];
+          if(selection.tags&&!group.t.genres?.length){
+            try{group.filterMeta=await Catalog.get(group.t.id);}catch{}
+          }
+          if(selection.editions&&version===catalogVersion){
+            group.editions=await SourceManager.findTitleEditions(group.t).catch(()=>[]);
+          }
+        }
+      }
+      if(selection.tags||selection.editions)await Promise.all(Array.from({length:3},prepare));
+      if(version!==catalogVersion)return;
+      if(keepResults)grid.replaceChildren();
+      for(const work of groups.filter(w=>SearchPlus.accept(w.t,w))){
+        catalogCards.set(work.t.id,{work,node:renderCatalogCard(work.t)});
+      }
+      let previous=null;
+      for(const work of SearchPlus.sorted([...catalogCards.values()].map(item=>item.work))){
+        const node=catalogCards.get(work.t.id).node;
+        const next=previous?previous.nextElementSibling:grid.firstElementChild;
+        if(next!==node)grid.insertBefore(node,next);
+        previous=node;
       }
       catalogPage++;
       if(!grid.childElementCount)grid.append(text('p','В этой части каталога совпадений нет.','note'));

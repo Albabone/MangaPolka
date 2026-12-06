@@ -11,7 +11,7 @@ const remote='59f47645-66a9-443e-8228-788313c3ae3c';
 function boot(){
   const data=new Map();
   const window={};
-  vm.runInNewContext(implementation,{window,crypto,TextEncoder,normalizeTitle:value=>value.toLowerCase(),localStorage:{
+  vm.runInNewContext(implementation,{DiscoveryIndex:require('../assets/discovery-index.js'),window,crypto,TextEncoder,normalizeTitle:value=>value.toLowerCase(),localStorage:{
     getItem:key=>data.get(key)||null,setItem:(key,value)=>data.set(key,value)
   }});
   window.GitHubCatalog.configure('example/MangaPolka-Catalog');

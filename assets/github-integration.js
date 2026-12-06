@@ -17,6 +17,7 @@ const GitHubCatalog=(()=>{
   function validate(doc){
     if(names.some(key=>!Array.isArray(doc[key])||doc[key].length>(key==='sources'||key==='blocked'?32:1500)))
       throw Error('Неверная структура каталога.');
+    if(doc.tags&&(!Array.isArray(doc.tags)||doc.tags.length>600||doc.tags.some(t=>!id.test(t?.id)||!string(t.name,80)||!['genre','theme','audience','format','warning'].includes(t.category)||!Array.isArray(t.aliases)||t.aliases.length>24||t.aliases.some(a=>!string(a,80)))))throw Error('Неверный справочник тегов.');
     const sources=new Map(),works=new Set(),routes=new Set(),issues=new Set();
     for(const source of doc.sources){
       if(!id.test(source?.id||'')||sources.has(source.id)||!string(source.name,60))
@@ -27,7 +28,15 @@ const GitHubCatalog=(()=>{
       if(!id.test(item?.id||'')||works.has(item.id)||!string(item.title,250)||
           !/[А-Яа-яЁё]/.test(item.title)||!Array.isArray(item.names)||item.names.length>24||
           !item.names.every(name=>string(name,250)))throw Error('Неверные метаданные произведения.');
+      for(const field of ['authors','tags']){
+        if(item[field]&&(!Array.isArray(item[field])||item[field].length>100||item[field].some(value=>!string(value,200))))throw Error('Неверные теги или авторы.');
+      }
       works.add(item.id);
+    }
+    for(const item of doc.manga)for(const field of ['related','similar']){
+      const rows=item[field]??[];
+      if(!Array.isArray(rows)||rows.length>100||rows.some(r=>!works.has(r?.work)||r.work===item.id||!string(r.kind,40)))
+        throw Error('Неверные связи произведений.');
     }
     for(const row of doc.alternatives){
       const key=row?.manga+'|'+row?.source+'|'+row?.remoteId;
@@ -53,7 +62,7 @@ const GitHubCatalog=(()=>{
     if(manifest.schema!==1||!Number.isSafeInteger(manifest.version)||manifest.version<1||
         !Number.isFinite(Date.parse(manifest.publishedAt))||names.some(name=>!digest.test(manifest.files?.[name+'.json']||'')))
       throw Error('Неверная версия каталога.');
-    const pairs=await Promise.all(names.map(async name=>{
+    const pairs=await Promise.all((manifest.files?.["tags.json"]?[...names,"tags"]:names).map(async name=>{
       const file=name+'.json',raw=await fetchText(file,350000);
       if(await sha(raw)!==manifest.files[file])throw Error('Контрольная сумма каталога не совпадает.');
       return [name,JSON.parse(raw)];
@@ -102,12 +111,12 @@ const GitHubCatalog=(()=>{
     localStorage.setItem(settings,value);
     return true;
   }
+  let indexedDoc,lookup;
   function matching(query,exact){
-    const key=normalizeTitle(query),doc=current()?.doc;
-    return !doc||!key?[]:doc.manga.filter(m=>[m.title,...m.names].some(name=>{
-      const normalized=normalizeTitle(name);
-      return exact?normalized===key:normalized.includes(key);
-    })).slice(0,20);
+    const doc=current()?.doc;
+    if(!doc)return [];
+    if(indexedDoc!==doc){lookup=DiscoveryIndex.build(doc.manga,doc.tags);indexedDoc=doc;}
+    return lookup(query,exact);
   }
   function entries(t,partial=false){
     const doc=current()?.doc;
@@ -119,7 +128,7 @@ const GitHubCatalog=(()=>{
     return doc.alternatives.flatMap(row=>{
       const work=map.get(row.manga),s=adapters.find(source=>source.name==='MangaDex');
       if(!work||!s)return [];
-      return [{s,t:{title:work.title,names:work.names,year:work.year,format:work.format,
+      return [{s,t:{...work,
         id:row.remoteId,mangaDexId:row.remoteId,languages:['ru']}}];
     }).slice(0,30);
   }

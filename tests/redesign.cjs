@@ -94,6 +94,18 @@ async function bench(browser,root) {
     await page.getByLabel('Вид каталога').selectOption('4');
     assert.equal(await page.locator('#home').getAttribute('data-catalog-layout'),'4');
     await page.locator('#searchFilters').click();
+    const chip=page.locator('.discoveryChips button').filter({hasText:'Экшен'}).first();
+    await chip.click();
+    assert.equal(await chip.getAttribute('data-state'),'1');
+    assert(await page.evaluate(()=>SearchPlus.accept({title:'Контроль',sourceGenres:['Action']})));
+    await chip.click();
+    assert.equal(await chip.getAttribute('data-state'),'2');
+    assert.equal(await page.evaluate(()=>SearchPlus.accept({title:'Контроль',sourceGenres:['Боевик']})),false);
+    await chip.click();
+    assert.equal(await chip.getAttribute('data-state'),'0');
+    assert.equal(await page.evaluate(()=>SearchPlus.visible({contentRating:'pornographic'})),false);
+    await page.getByLabel('Показывать взрослые тайтлы в поиске').selectOption('true');
+    assert(await page.evaluate(()=>SearchPlus.visible({contentRating:'pornographic'})));
     await page.getByLabel('Язык глав').selectOption('ru');
     assert.equal(await page.locator('#infoDialog').getAttribute('class'),'filterSheet');
     await page.getByRole('button',{name:'Сбросить',exact:true}).click();

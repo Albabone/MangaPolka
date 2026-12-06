@@ -109,3 +109,5 @@ test('fractional chapters retain their own sequence and translations',()=>{
     edition('b',[row('translated','1,03','1')])]);
   assert.deepEqual(values(rows.map(c=>[c.n,c.variants.length])),[['1',1],['1.01',1],['1.03',2],['1.3',1],['2',1]]);
 });
+
+require('./discovery.cjs');

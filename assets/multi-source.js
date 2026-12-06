@@ -329,11 +329,11 @@ const SourceManager=(()=>{
     const catalogSource={name:'Каталог GitHub · сведения',ref:'https://github.com/'};
     for(const entry of window.GitHubCatalog?.results(query)||[]){
       if(!groups.some(group=>sameWork(group.t,entry))&&!excludedTitle(entry.title)){
-        groups.push({t:{title:entry.title,names:entry.names,year:entry.year,format:entry.format,
+        groups.push({t:{...entry,discoveryHint:true,
           canonicalId:catalogIdentity([entry])},coverSource:catalogSource,entries:[],exact:false});
       }
     }
-    return groups.slice(0,40);
+    return groups;
   }
   function overviewOf(work){
     const primary=work.entries[0];
@@ -428,8 +428,9 @@ const SourceManager=(()=>{
     const seed=chosen||currentHints.find(t=>normalized(t).includes(normalizeTitle(input)))||knownTitle(input)||{title:input};
     const query=chosen&&input.includes(' / ')?chosen.title:input;
     const list=enabled(), token=++generation;
-    const cacheKey=JSON.stringify([normalizeTitle(query),normalizeTitle(seed.title),list.map(s=>s.name)]);
-    const cached=settledSearches.get(cacheKey);
+    const cacheKey=JSON.stringify([normalizeTitle(query),normalizeTitle(seed.title),window.SearchPlus?.adultEnabled(),list.map(s=>s.name)]);
+    const recentSearch=settledSearches.get(cacheKey);
+    const cached=recentSearch&&Date.now()-recentSearch.at<90000?recentSearch:null;
     const catalogEntries=window.GitHubCatalog?.entries(query,true)||[];
     const hits=new Map(catalogEntries.map(entry=>[editionId(entry.s,entry.t),entry]));
     const catalogKeys=new Set(hits.keys());
@@ -450,14 +451,15 @@ const SourceManager=(()=>{
     count.classList.add('searching');
     if(!list.length){count.classList.remove('searching');count.textContent='Источники выключены';revealTitlePanel();
       results.append(action('Настроить источники',showSettings,'suiteButton'));return;}
-    const first=new Map(),errors=new Map(),cards=new Map();
-    let aliasResult=null,completed=0,timer=0,searchComplete=false;
-    const filteredDocs=new Map();
+    const first=new Map(),errors=new Map(cached?.errors),cards=new Map();
+    let aliasResult=cached?.expanded,completed=0,timer=0,searchComplete=false;
+    const filteredDocs=new Map(cached?.docs);
     function paint(){
       if(token!==generation||screen!=='home')return;
       const groups=searchWorks(hits.values(),query,aliasResult?.metadata);
-      for(const work of groups){const cache=filteredDocs.get(work.t.title);if(cache){work.filterMeta=cache.filterMeta;work.editions=cache.editions;}}
-      const shown=groups.filter(work=>(!window.Experience||Experience.catalogFormat(work.t,work))&&(!window.SearchPlus||SearchPlus.accept(work.t,work)));
+      for(const work of groups){const cache=filteredDocs.get(work.canonicalId||work.t.canonicalId);if(cache){work.filterMeta=cache.filterMeta;work.editions=cache.editions;}}
+      const filtered=groups.filter(work=>(!window.Experience||Experience.catalogFormat(work.t,work))&&(!window.SearchPlus||SearchPlus.accept(work.t,work)));
+      const shown=SearchPlus.sorted(filtered,query).slice(0,40);
       window.SearchPlus?.results(shown);
       const active=new Set();
       let previous=null;
@@ -492,8 +494,8 @@ const SourceManager=(()=>{
       return shown.length;
     }
     function repaint(){if(!timer)timer=setTimeout(()=>{timer=0;paint();},cards.size?100:0);}
-    if(hits.size)paint();
-    const main=limited(list,async s=>{
+    paint();
+    const main=cached?Promise.resolve():limited(list,async s=>{
       if(controller.signal.aborted)return;
       try{
         const rows=await deadline(lookup(s,query,controller.signal),16000);
@@ -504,13 +506,13 @@ const SourceManager=(()=>{
       if(token!==generation||screen!=='home')return;
       completed++;count.textContent='Проверено '+completed+' из '+list.length;repaint();
     },4);
-    const aliasesJob=aliases(query,seed).catch(()=>({terms:[query],metadata:null}));
+    const aliasesJob=cached?Promise.resolve(cached.expanded):aliases(query,seed).catch(()=>({terms:[query],metadata:null}));
     const [expanded]=await Promise.all([aliasesJob,main]);
     if(token!==generation||screen!=='home')return;
     aliasResult=expanded;
     const named={...seed,names:strings([titles(seed),expanded.terms])};
     const terms=expanded.terms.filter(name=>normalizeTitle(name)!==normalizeTitle(query)).slice(0,4);
-    if(terms.length){
+    if(!cached&&terms.length){
       count.textContent='Ищем по альтернативным названиям…';
       await limited(list.filter(s=>!errors.has(s)&&!(first.get(s)||[]).some(t=>sameWork(t,named))),async s=>{
         if(controller.signal.aborted)return;
@@ -521,14 +523,16 @@ const SourceManager=(()=>{
     clearTimeout(timer);
     if(window.SearchPlus?.hasFilters()){
       count.textContent='Сверяем фильтры…';
-      const items=searchWorks(hits.values(),query,aliasResult?.metadata);await SearchPlus.enrich(items);
+      const items=searchWorks(hits.values(),query,aliasResult?.metadata);
+      for(const work of items)Object.assign(work,filteredDocs.get(work.canonicalId||work.t.canonicalId));
+      await SearchPlus.enrich(items,controller.signal);
       if(token!==generation||screen!=='home')return;
-      for(const work of items)filteredDocs.set(work.t.title,work);
+      for(const work of items)filteredDocs.set(work.canonicalId||work.t.canonicalId,{filterMeta:work.filterMeta,editions:work.editions});
     }
     searchComplete=true;
     if(hits.size){
       settledSearches.delete(cacheKey);
-      settledSearches.set(cacheKey,{at:Date.now(),hits:[...hits.values()].slice(0,160)});
+      settledSearches.set(cacheKey,{at:cached?.at||Date.now(),docs:filteredDocs,errors,expanded,hits:[...hits.values()].slice(0,160)});
       if(settledSearches.size>12)settledSearches.delete(settledSearches.keys().next().value);
     }
     const total=paint();

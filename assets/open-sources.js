@@ -3,6 +3,7 @@
 const OpenCatalogs=(()=>{
   const api='https://api.mangadex.org',dexSite='https://mangadex.org',kitsuSite='https://kitsu.app';
   const ratings=['safe','suggestive'];
+  const searchRatings=()=>window.SearchPlus?.adultEnabled()?ratings.concat('erotica','pornographic'):ratings;
   const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
   const mangaById=new Map(), queryCache=new Map(), feedCache=new Map(), recentCache=new Map();
   const publishers={
@@ -36,9 +37,9 @@ const OpenCatalogs=(()=>{
     if(host==='www.viz.com'&&chapterOnly&&!/^\/(?:shonenjump|vizmanga)\/.+\/chapter\//.test(path))return null;
     return url;
   }
-  function manga(row){
+  function manga(row,allowed){
     const a=row.attributes||{};
-    if(!uuid.test(row.id)||!ratings.includes(a.contentRating))return null;
+    if(!uuid.test(row.id)||!allowed.includes(a.contentRating))return null;
     const translations=[a.title,...(a.altTitles||[])].filter(Boolean);
     const all=translations.flatMap(t=>Object.values(t));
     const find=key=>translations.find(t=>t[key])?.[key];
@@ -50,25 +51,26 @@ const OpenCatalogs=(()=>{
     const format={ko:'манхва',ja:'манга',zh:'маньхуа','zh-hk':'маньхуа'}[language];
     const authors=row.relationships?.filter(link=>link.type==='author').map(link=>link.attributes?.name).filter(Boolean)||[];
     const t={id:row.id,mangaDexId:row.id,authors,title,names:strings([title,all]),cover,year:a.year,format,
-      originalLanguage:language,languages:(a.availableTranslatedLanguages||[]).filter(Boolean),
+      contentRating:a.contentRating,tags:(a.tags||[]).map(tag=>tag.attributes?.name?.en).filter(Boolean),demographic:a.publicationDemographic,originalLanguage:language,languages:(a.availableTranslatedLanguages||[]).filter(Boolean),
       description:a.description?.ru||a.description?.en||'',malId:Number(a.links?.mal)||null,
       publisherUrl:publisherLink(a.links?.engtl),publicUrl:dexSite+'/title/'+row.id};
     mangaById.set(t.id,t);if(mangaById.size>180)mangaById.delete(mangaById.keys().next().value);return t;
   }
   function searchDex(query,signal){
+    const allowed=searchRatings();
     const load=async()=>{
-      const rows=await json(api+'/manga?'+params({title:query,limit:24,'order[relevance]':'desc'},{contentRating:ratings,includes:['cover_art','author']}),'','',signal);
+      const rows=await json(api+'/manga?'+params({title:query,limit:24,'order[relevance]':'desc'},{contentRating:allowed,includes:['cover_art','author']}),'','',signal);
       if(!Array.isArray(rows.data))throw Error('MangaDex вернул неизвестный формат каталога');
       const q=normalizeTitle(query);
-      return rows.data.map(manga).filter(Boolean).sort((a,b)=>Number(titles(b).some(n=>normalizeTitle(n)===q))-Number(titles(a).some(n=>normalizeTitle(n)===q))).slice(0,12);
+      return rows.data.map(row=>manga(row,allowed)).filter(Boolean).sort((a,b)=>Number(titles(b).some(n=>normalizeTitle(n)===q))-Number(titles(a).some(n=>normalizeTitle(n)===q))).slice(0,12);
     };
-    return signal?load():memo(queryCache,normalizeTitle(query),load,180000);
+    return signal?load():memo(queryCache,allowed.join()+normalizeTitle(query),load,180000);
   }
   async function getDex(t){
     if(!uuid.test(t.id))throw Error('Неизвестный идентификатор MangaDex');
-    if(mangaById.has(t.id))return mangaById.get(t.id);
+    if(mangaById.has(t.id)&&searchRatings().includes(mangaById.get(t.id).contentRating))return mangaById.get(t.id);
     const data=await json(api+'/manga/'+t.id+'?'+params({},{includes:['cover_art','author']}));
-    const entry=manga(data.data);
+    const entry=manga(data.data,searchRatings());
     if(!entry)throw Error('Тайтл недоступен в каталоге');
     return entry;
   }
@@ -97,7 +99,7 @@ const OpenCatalogs=(()=>{
       let internal=[],external=[],offset=0;
       for(let page=0;page<20;page++){
         const query=params({limit:500,offset,includeExternalUrl:externalOnly?1:0,'order[chapter]':'asc'},
-          {contentRating:ratings,includes:['scanlation_group'],translatedLanguage:selected});
+          {contentRating:[work.contentRating],includes:['scanlation_group'],translatedLanguage:selected});
         const data=await json(api+'/manga/'+t.id+'/feed?'+query);
         if(!Array.isArray(data.data))throw Error('MangaDex вернул неизвестный формат глав');
         for(const row of data.data){
@@ -234,7 +236,7 @@ const OpenCatalogs=(()=>{
     return memo(recentCache,'chapters',async()=>{
       const rows=await json(api+'/manga?'+params({limit:16,'order[latestUploadedChapter]':'desc'},
         {contentRating:ratings,includes:['cover_art','author']}));
-      return (rows.data||[]).map(manga).filter(Boolean);
+      return (rows.data||[]).map(row=>manga(row,ratings)).filter(Boolean);
     },600000);
   }
   function publisherAlternatives(title,number){
