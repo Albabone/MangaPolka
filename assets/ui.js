@@ -1747,7 +1747,7 @@ function reportButton(source,title,chapter,page,stage,error){
   const button=action('Скопировать отчёт',async()=>{
     const code=String(error?.message||error||'').match(/HTTP\s+(\d{3})/i);
     const reason=code?'HTTP '+code[1]:accessLabels[error?.access]||(error?.siteReader?'Формат читалки сайта':transient(error)?'Ошибка сети':'Не удалось получить страницы');
-    const report=['МангаПолка 2.1.3',source.name,title.title,(chapter.v?'Том '+chapter.v+' · ':'')+chapter.label,page?'Страница '+page:null,stage+' · '+reason].filter(Boolean).join('\n').replace(/https?:\/\/\S+/gi,'[ссылка]');
+    const report=['МангаПолка 2.1.4',source.name,title.title,(chapter.v?'Том '+chapter.v+' · ':'')+chapter.label,page?'Страница '+page:null,stage+' · '+reason].filter(Boolean).join('\n').replace(/https?:\/\/\S+/gi,'[ссылка]');
     try{await navigator.clipboard.writeText(report);button.textContent='Скопировано';return;}catch{}
     const field=document.createElement('textarea');field.readOnly=true;field.value=report;field.setAttribute('aria-label','Отчёт об ошибке');
     button.after(field);field.focus();field.select();

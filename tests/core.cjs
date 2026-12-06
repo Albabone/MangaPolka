@@ -111,3 +111,17 @@ test('fractional chapters retain their own sequence and translations',()=>{
 });
 
 require('./discovery.cjs');
+
+test('Android serves every script and stylesheet loaded by the app shell',()=>{
+  const root=path.join(__dirname,'..');
+  const activity=fs.readFileSync(path.join(root,'src/ru/shelf/reader/Reader.java'),'utf8');
+  const pattern=activity.match(/if\(!p\.matches\(("(?:[^"\\]|\\.)*")\)\)throw new IOException/);
+  assert.ok(pattern,'native asset route is present');
+  const allowed=new RegExp('^'+JSON.parse(pattern[1])+'$');
+  const html=fs.readFileSync(path.join(root,'assets/index.html'),'utf8');
+  for(const [,name] of html.matchAll(/(?:src|href)="([^"]+\.(?:css|js))"/g)){
+    assert.ok(allowed.test('/'+name),'Android must serve '+name);
+    assert.ok(fs.existsSync(path.join(root,'assets',name)));
+  }
+  assert.equal(allowed.test('/login.js'),false);
+});

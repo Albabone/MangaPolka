@@ -121,7 +121,7 @@ public class Reader extends Activity {
                     }
                     if("/chief-reader.webp".equals(p))
                         return new WebResourceResponse("image/webp",null,getAssets().open("chief-reader.webp"));
-                    if(!p.matches("/(index\\.html|ui\\.js|sources\\.js|adapter-(?:mangalib|remanga|readmanga|mangolite|acomics|mangatl|desu|mangashi|mangahub|mangapoisk)\\.js|catalog\\.js|appearance\\.js|statistics\\.js|personal\\.js|open-sources\\.js|multi-source\\.js|unified-chapters\\.js|reader-plus\\.js|library-plus\\.js|search-plus\\.js|link-import\\.js|github-integration\\.js|experience\\.js|experience\\.css|style\\.css)"))throw new IOException();
+                    if(!p.matches("/(index\\.html|ui\\.js|sources\\.js|adapter-(?:mangalib|remanga|readmanga|mangolite|acomics|mangatl|desu|mangashi|mangahub|mangapoisk)\\.js|catalog\\.js|appearance\\.js|statistics\\.js|personal\\.js|open-sources\\.js|multi-source\\.js|unified-chapters\\.js|reader-plus\\.js|library-plus\\.js|search-plus\\.js|discovery-index\\.js|tag-dictionary\\.js|link-import\\.js|github-integration\\.js|experience\\.js|experience\\.css|style\\.css)"))throw new IOException();
                     return new WebResourceResponse(p.endsWith("js")?"application/javascript":p.endsWith("css")?"text/css":"text/html","utf-8",getAssets().open(p.substring(1)));
                 }catch(Exception ex){
                     String target=r.getUrl().getQueryParameter("u");
@@ -215,7 +215,7 @@ public class Reader extends Activity {
             c.setInstanceFollowRedirects(false); c.setConnectTimeout(7000); c.setReadTimeout(11000);
             String remoteHost=url.getHost().toLowerCase(Locale.ROOT);
             boolean publicApi=remoteHost.equals("api.mangadex.org")||remoteHost.equals("kitsu.app")&&url.getPath().startsWith("/api/");
-            c.setRequestProperty("User-Agent",publicApi?"MangaShelf/2.1.3 (Android)":"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36");
+            c.setRequestProperty("User-Agent",publicApi?"MangaShelf/2.1.4 (Android)":"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36");
             if(publicApi)c.setRequestProperty("Accept",remoteHost.equals("kitsu.app")?"application/vnd.api+json":"application/json");
             if(ref!=null&&ref.startsWith("https://"))c.setRequestProperty("Referer",ref);
             if("1".equals(site))c.setRequestProperty("Site-Id",site);
