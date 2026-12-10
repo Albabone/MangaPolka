@@ -61,3 +61,10 @@ test('rejects unknown origins, unverified chapters and non-Russian evidence even
     await assert.rejects(boot().fetchSnapshot(fixture.fetch),/ссылка не прошла проверку/);
   }
 });
+test('unchanged verified catalog files require only the version manifest',async()=>{
+  const catalog=boot(),fixture=make(5),snapshot=await catalog.fetchSnapshot(fixture.fetch);
+  const loaded=[];
+  const result=await catalog.fetchSnapshot(name=>{loaded.push(name);return fixture.fetch(name);},snapshot);
+  assert.deepEqual(loaded,['version.json']);
+  assert.deepEqual(result.doc,snapshot.doc);
+});

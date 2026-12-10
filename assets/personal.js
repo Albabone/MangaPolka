@@ -301,7 +301,9 @@ const Personal=(()=>{
     const completed=allocate(ranked.filter(r=>r.t.status==='released'&&r.genreFit>0),5);
     const personal=allocate(ranked,10);
     if(!personal.length){const rescue=discovery.length?discovery:fresh.length?fresh:gems;personal.push(...rescue.splice(0,4));}
-    const groups=[['Рекомендуем лично вам',personal],['На основе прочитанного',based],['Похожие на последнее прочитанное',latest],['Новинки в любимых жанрах',fresh],['Завершённые для вас',completed],['Скрытые жемчужины',gems],['Открыть для себя новое',discovery]];
+    const short=allocate(ranked.filter(r=>r.t.status==='released'&&r.t.chapters>0&&r.t.chapters<=25),4);
+    const long=allocate(ranked.filter(r=>r.t.chapters>=150),4);
+    const groups=[['Короткие произведения',short],['Длинные серии',long],['Рекомендуем лично вам',personal],['На основе прочитанного',based],['Похожие на последнее прочитанное',latest],['Новинки в любимых жанрах',fresh],['Завершённые для вас',completed],['Скрытые жемчужины',gems],['Открыть для себя новое',discovery]];
     return groups;
   }
   function renderHome(groups,loading=false){

@@ -25,7 +25,7 @@ const Experience=(()=>{
     chart:'M4 20h16 M7 16v-4 M12 16V4 M17 16V8',book:'M12 6v14 M3 5c4-1 7 0 9 2 2-2 5-3 9-2v14c-4-1-7 0-9 2-2-2-5-3-9-2z'
   };
   const sections=[['home','Главная'],['catalog','Каталог'],['saved','Моя полка'],['updates','Обновления'],['profile','Профиль']];
-  const homeLabels=['Продолжить чтение','Популярное сейчас','Рекомендуем лично вам','Новинки недели','Недавно обновлённые','Завершённые произведения','Скрытые жемчужины','Новинки в любимых жанрах','На основе прочитанного','Открыть для себя новое','Завершённые для вас','Похожие на последнее прочитанное'];
+  const homeLabels=['Продолжить чтение','Популярное сейчас','Рекомендуем лично вам','Новинки недели','Недавно обновлённые','Завершённые произведения','Скрытые жемчужины','Новинки в любимых жанрах','На основе прочитанного','Открыть для себя новое','Завершённые для вас','Похожие на последнее прочитанное','Короткие произведения','Длинные серии'];
   const offsets=new Map();
   const secondary=new Set(['history','guide','recommend','top','appearance','stats','interests','sourceSettings','downloads','year']);
   let view='home',profileParent='',readerBack=false,detailKey='',detailTab='chapters',shelfBatch=null,chapterBatch=null;
@@ -236,6 +236,34 @@ const Experience=(()=>{
     if(meta)card.append(text('small',meta,'note'));
     return card;
   }
+  function independentCatalog(){
+    openInfo('Независимый каталог',box=>{
+      const list=text('div'),note=text('p','','note');
+      let manifest,index=0;
+      const next=action('Следующая страница',()=>load(index+1),'suiteButton');
+      const prev=action('Предыдущая страница',()=>load(index-1),'suiteButton');
+      const retry=action('Повторить',()=>load(index),'suiteButton');
+      async function load(n){
+        prev.disabled=next.disabled=retry.disabled=true;
+        note.textContent='Загружаем метаданные…';
+        try{
+          manifest||=await GitHubCatalog.browseSegments(GitHubCatalog.repo());
+          if(!manifest.pages){note.textContent='В каталоге пока нет произведений.';return;}
+          const rows=await manifest.read(n);
+          if(!box.isConnected)return;
+          list.replaceChildren();
+          for(const row of rows){
+            if(!SearchPlus.adultEnabled()&&(row.ageCatalog||['erotica','pornographic','rx','18+'].includes(row.contentRating)))continue;
+            list.append(action(row.title,()=>searchTitle({title:row.title,names:row.names}),'suiteButton'));
+          }
+          index=n;retry.hidden=true;
+          note.textContent='Страница '+(index+1)+' из '+manifest.pages+' · произведений в каталоге: '+manifest.count;
+        }catch(e){note.textContent='Не удалось открыть страницу каталога.';retry.hidden=false;}
+        finally{prev.disabled=index===0;next.disabled=!manifest||index+1>=manifest.pages;retry.disabled=false;}
+      }
+      box.append(note,list,prev,next,retry);retry.hidden=true;void load(0);
+    });
+  }
   async function updateBrowse(reset=false,more=false){
     if(view!=='catalog'||screen!=='home'||!$('resultsHeading').hidden)return;
     const box=$('catalogBrowse');
@@ -246,7 +274,10 @@ const Experience=(()=>{
     const keepResults=reset&&signature===catalogRequest&&box.querySelector('.browseGrid button');
     if(reset||signature!==catalogRequest){
       catalogPage=0;catalogSeen=new Set();catalogCards.clear();catalogRequest=signature;
-      if(!keepResults)box.replaceChildren(text('h2','Обзор каталога'),text('div','','browseGrid'));
+      if(!keepResults){
+        box.replaceChildren(text('h2','Обзор каталога'),text('div','','browseGrid'));
+        if(window.GitHubCatalog?.repo())box.append(action('Независимый каталог',independentCatalog,'quietAction'));
+      }
     }
     const grid=box.querySelector('.browseGrid');
     if(!grid)return;
@@ -415,6 +446,12 @@ const Experience=(()=>{
   }
   function moveShelf(items){
     openInfo('Переместить на полку',box=>{
+      const pin=items.some(item=>!item.pinned);
+      box.append(action(pin?'Закрепить на полке':'Открепить',()=>{
+        for(const item of items)item.pinned=pin;
+        localStorage.setItem('savedTitles',JSON.stringify(savedTitles));
+        LibraryPlus.scheduleBackup();box.closest('dialog').close();clearShelfSelection();renderSaved();
+      },'suiteButton'));
       for(const name of LibraryPlus.categories())box.append(action(LibraryPlus.categoryLabel(name),()=>{
         for(const item of items){item.shelf=name;item.updatedAt=Date.now();}
         localStorage.setItem('savedTitles',JSON.stringify(savedTitles));
@@ -484,7 +521,25 @@ const Experience=(()=>{
   }
   const shortcuts=[['statsToggle','Статистика','Прогресс и достижения'],['theme','Оформление','Темы, текст и обложки'],
     ['downloadsToggle','Загрузки','Архивы для чтения без сети'],['sourceSettingsToggle','Источники','Язык и приоритет'],['interestsToggle','Рекомендации','Жанры и предпочтения'],
-    ['yearToggle','Итоги года','Карточка чтения'],['historyToggle','История','Последние произведения'],['backup','Резервная копия','Перенос библиотеки'],['recToggle','Что почитать','Похожие и категории'],['topToggle','Топ 100','Популярные произведения'],['guideToggle','Для новичков','Первое знакомство'],['faq','Частые вопросы',''],['support','О приложении','Проект и лицензия']];
+    ['yearToggle','Итоги года','Карточка чтения'],['historyToggle','История','Последние произведения'],['backup','Резервная копия','Перенос библиотеки'],['recToggle','Что почитать','Похожие и категории'],['topToggle','Топ 100','Популярные произведения'],['guideToggle','Для новичков','Первое знакомство'],['faq','Частые вопросы',''],['diagnostics','Диагностика','Каталог, кеш и проверки на устройстве'],['support','О приложении','Проект и лицензия']];
+  function diagnostics(){
+    openInfo('Диагностика',box=>{
+      const catalog=window.GitHubCatalog?.current();
+      const info=window.App?.diagnosticInfo?.();
+      const native=info?JSON.parse(info):{};
+      const lines=['МангаПолка '+(native.version||'· браузер'),'Каталог '+(catalog?.version||'ещё не сохранён')];
+      if(catalog?.publishedAt)lines.push('Дата каталога · '+new Date(catalog.publishedAt).toLocaleDateString('ru'));
+      if(Number.isFinite(native.httpBytes))lines.push('Сетевой кеш · '+(native.httpBytes/1048576).toFixed(1)+' МБ');
+      lines.push(...SourceManager.diagnosticLines());
+      for(const row of catalog?.doc.blocked||[])lines.push('CI · '+row.source+' · '+(String(row.reason).match(/HTTP [0-9]{3}/)?.[0]||'проверка не прошла'));
+      for(const line of lines)box.append(text('p',line,'note'));
+      const note=text('p','','note');
+      box.append(action('Скопировать отчёт',async()=>{
+        try{await navigator.clipboard.writeText(lines.join('\n'));note.textContent='Отчёт скопирован.';}
+        catch{note.textContent='Копирование недоступно.';}
+      },'suiteButton'),note);
+    });
+  }
   let profileStatsKey='';
   function renderProfile(){
     const snap=ReadingStats.snapshot(),metrics=$('profileMetrics'),box=$('profileActions');
@@ -498,7 +553,7 @@ const Experience=(()=>{
     const genres=window.tasteSummary?.().genres||[];
     if(genres.length)metrics.append(text('p',genres.join(' · '),'profileGenres'));
     if(!box.childElementCount)for(const [id,label,description] of [...shortcuts,...(window.showGitHubPanel?[['github','Обновить приложение','Версии и каталог GitHub']]:[])]){
-      const control=action('',()=>{profileParent='profile';if(id==='github')window.showGitHubPanel?.();else if(id==='backup')LibraryPlus.backupDialog();else if(id==='faq')home.querySelector('.faqButton').click();else $(id).click();},'profileAction');
+      const control=action('',()=>{profileParent='profile';if(id==='diagnostics')diagnostics();else if(id==='github')window.showGitHubPanel?.();else if(id==='backup')LibraryPlus.backupDialog();else if(id==='faq')home.querySelector('.faqButton').click();else $(id).click();},'profileAction');
       const copy=text('span');copy.append(text('strong',label));
       if(description)copy.append(text('small',description));
       const icons={statsToggle:'chart',theme:'settings',downloadsToggle:'download',sourceSettingsToggle:'sources',interestsToggle:'heart',

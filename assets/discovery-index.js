@@ -6,6 +6,13 @@ const DiscoveryIndex=(()=>{
   function fold(value){
     return String(value||'').normalize('NFKC').toLowerCase().replace(/[а-яё]/g,c=>latin[alphabet.indexOf(c)].replace('_','')).replace(/[^\p{L}\p{N}]+/gu,' ').trim();
   }
+  function alternateLayout(query){
+    const en="qwertyuiop[]asdfghjkl;'zxcvbnm,.",ru="йцукенгшщзхъфывапролджэячсмитьбю";
+    const text=String(query||'').toLowerCase();
+    if(/[a-z]/.test(text)&&/[а-яё]/.test(text))return '';
+    const [from,to]=/[а-яё]/.test(text)?[ru,en]:[en,ru];
+    return Array.from(text,c=>from.includes(c)?to[from.indexOf(c)]:c).join('');
+  }
   function grams(value){
     const out=new Set();
     for(let i=0;i<value.length-1;i++)out.add(value.slice(i,i+2));
@@ -40,6 +47,10 @@ const DiscoveryIndex=(()=>{
       }
       const fields=[...(row.authors||[]),...(row.tags||[]),...(row.genres||[])].map(v=>fold(typeof v==='string'?v:v?.name)).filter(Boolean);
       for(const value of [...fields])if(synonyms.has(value))fields.push(...synonyms.get(value));
+      for(const name of names){
+        const words=name.split(' ');
+        if(words.length>=2)fields.push(words.map(w=>w[0]).join(''));
+      }
       const keys=new Set();
       for(const name of [...names,...fields]){
         for(const g of grams(name))keys.add(g);
@@ -51,12 +62,7 @@ const DiscoveryIndex=(()=>{
       for(const g of keys){if(!postings.has(g))postings.set(g,[]);postings.get(g).push(i);}
       return {row,names,fields};
     });
-    return (query,exact=false)=>{
-      const q=fold(query);
-      if(!q)return [];
-      if(exact)return (exactNames.get(q)||[]).slice(0,20);
-      // A transposition can destroy at most three adjacent bigrams.
-      // Every longer match must contain one of the four rarest query bigrams.
+    function candidates(q){
       const lists=[...grams(q)].map(k=>postings.get(k)||[]).sort((a,b)=>a.length-b.length);
       const ids=new Set();
       if(q.length===1){for(const id of initial.get(q)||[])ids.add(id);}
@@ -65,19 +71,36 @@ const DiscoveryIndex=(()=>{
       }else{
         for(const list of lists.slice(0,q.length>=4?4:1))for(const id of list)ids.add(id);
       }
+      return ids;
+    }
+    function page(query,after=null,limit=20){
+      limit=Math.min(100,Math.max(1,Math.floor(limit)||20));
+      const q=fold(query), corrected=fold(alternateLayout(query));
+      if(!q)return {rows:[],next:null};
+      const ids=candidates(q);
+      if(corrected&&corrected!==q)for(const id of candidates(corrected))ids.add(id);
       const best=[];
+      const compare=(a,b)=>b.rank-a.rank||a.id-b.id;
+      let eligible=0;
       for(const id of ids){
-        const {row,names,fields}=records[id];
-        const rank=Math.max(0,...names.map(n=>score(q,n)),...fields.map(n=>score(q,n)*.45));
-        if(rank>0&&(!exact||rank===100)){
-          best.push({row,rank});
-          best.sort((a,b)=>b.rank-a.rank);
-          if(best.length>20)best.pop();
-        }
+        const {names,fields}=records[id];
+        const match=term=>Math.max(0,...names.map(n=>score(term,n)),...fields.map(n=>score(term,n)*.45));
+        const rank=Math.max(match(q),corrected&&corrected!==q?match(corrected)*.68:0);
+        const item={id,rank};
+        if(!rank||(after&&compare(item,after)<=0))continue;
+        eligible++;
+        if(best.length===limit&&compare(item,best[limit-1])>=0)continue;
+        let pos=best.length;
+        while(pos&&compare(item,best[pos-1])<0)pos--;
+        best.splice(pos,0,item);
+        if(best.length>limit)best.pop();
       }
-      return best.map(item=>item.row);
-    };
+      return {rows:best.map(hit=>records[hit.id].row),next:eligible>limit?best[best.length-1]:null};
+    }
+    const lookup=(query,exact=false)=>exact?(exactNames.get(fold(query))||[]).slice():page(query).rows;
+    lookup.page=page;
+    return lookup;
   }
-  return {build,fold,score};
+  return {build,fold,score,alternateLayout};
 })();
 if(typeof module!=='undefined')module.exports=DiscoveryIndex;

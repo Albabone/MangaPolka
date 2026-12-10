@@ -51,6 +51,10 @@ const origin = 'http://127.0.0.1:8769';
     await page.locator('#strip .page.loaded').first().waitFor();
     assert(images.includes('0.png'));
     await page.locator('#readerOptions').click();
+    await page.getByRole('button',{name:'Закладка на странице 1'}).click();
+    await page.locator('#readerOptions').click();
+    await page.getByRole('button',{name:'К закладке · 1'}).waitFor();
+    await page.getByLabel('Фон страниц',{exact:true}).selectOption('graphite');
     await page.getByLabel('Режим',{exact:true}).selectOption('horizontal');
     await page.getByLabel('Направление страниц',{exact:true}).selectOption('rtl');
     await page.getByLabel('Не выключать экран при чтении').check();
@@ -101,6 +105,9 @@ const origin = 'http://127.0.0.1:8769';
     const failedImport=await page.evaluate(()=>{
       const sample=JSON.parse(window.outgoing);
       sample.saved=[{title:'Проверка отката',shelf:'Проверка'}];
+      const corrupted=LibraryPlus.recover(JSON.stringify(sample));
+      delete sample.crc32; // Legacy exports still exercise the transactional import.
+
       const before=localStorage.getItem('savedTitles'),set=Storage.prototype.setItem;
       let failed=false;
       Storage.prototype.setItem=function(key,value){
@@ -109,9 +116,10 @@ const origin = 'http://127.0.0.1:8769';
       };
       try{
         const message=LibraryPlus.recover(JSON.stringify(sample));
-        return {message,unchanged:before===localStorage.getItem('savedTitles'),memory:savedTitles.some(t=>t.title==='Проверка отката')};
+        return {message,corrupted,unchanged:before===localStorage.getItem('savedTitles'),memory:savedTitles.some(t=>t.title==='Проверка отката')};
       }finally{Storage.prototype.setItem=set;}
     });
+    assert.match(failedImport.corrupted,/Контрольная сумма/);
     assert.match(failedImport.message,/Недостаточно места/);
     assert(failedImport.unchanged&&!failedImport.memory);
     await page.getByRole('button',{name:'Объединить с предыдущей копией'}).click();
