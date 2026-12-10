@@ -2,7 +2,7 @@
 
 const LibraryPlus=(()=>{
   const configKey='mangaLibraryOptionsV1';
-  const base={categories:[],sort:'recent',query:'',mode:'all',wifi:true,autoDelete:false,notify:false,notifyOnly:false,watchedTitles:[]};
+  const base={categories:[],sort:'recent',query:'',mode:'all',wifi:true,autoDelete:false,notify:false,watchHours:12,watchWifi:false,notifyOnly:false,watchedTitles:[]};
   let config={...base};
   let jobs={},watched={},updateFeed=[];
   try{
@@ -19,17 +19,36 @@ const LibraryPlus=(()=>{
   const archive={id:'duke-bound-by-law',title:'Bound by Law?',url:'https://law.duke.edu/centers/cspd/comics/digital/boundbylaw_jpgs.zip',
     credit:'Duke Center for the Study of the Public Domain · CC BY-NC-SA'};
   let backupTimer=0,checking=false,lastCheck=0,watchOffset=0,libraryTransfer='';
-  const update=()=>{localStorage.setItem(configKey,JSON.stringify(config));scheduleBackup();};
+  const update=()=>{localStorage.setItem(configKey,JSON.stringify(config));scheduleBackup();syncWatches();};
   const saveJobs=()=>localStorage.setItem('mangaOfflineQueueV1',JSON.stringify(jobs));
   function visible(rows,shelf){
     const query=normalizeTitle(config.query);
-    const eligible=rows.filter(t=>(t.shelf||standard[0])===shelf
-      &&(!query||titles(t).some(name=>normalizeTitle(name).includes(query)))
-      &&(config.mode==='all'||(config.mode==='started')===!!latestReading(t)));
+    const counts=config.sort==='progress'||config.mode==='available'?ReadingStats.entriesByTitle():null;
+    const history=counts||config.mode==='stale'?new Map(library.map(entry=>[entry.key,entry])):null;
+    function progress(t){
+      const key=t.workKey||normalizeTitle(t.title),total=Number(t.count||history?.get(key)?.snap?.total||0);
+      return {total,read:counts?.get(key)?.count||0};
+    }
+    function visibleMode(t){
+      if(config.mode==='all')return true;
+      if(config.mode==='stale'){
+        const last=history.get(t.workKey||normalizeTitle(t.title))?.time;
+        return !!last&&Date.now()-last>=30*86400000;
+      }
+      if(config.mode==='available'){const {total,read}=progress(t);return total>read;}
+      return (config.mode==='started')===!!latestReading(t);
+    }
+    const eligible=rows.filter(t=>(t.shelf||standard[0])===shelf&&visibleMode(t)
+      &&(!query||titles(t).some(name=>normalizeTitle(name).includes(query))));
+    if(config.sort==='progress'){
+      const ratio=t=>{const {total,read}=progress(t);return total?Math.min(1,read/total):-1;};
+      eligible.sort((a,b)=>ratio(b)-ratio(a));
+    }
     if(config.sort==='title')eligible.sort((a,b)=>a.title.localeCompare(b.title,'ru'));
     if(config.sort==='year')eligible.sort((a,b)=>Number(profileFor(b).year||b.year||0)-Number(profileFor(a).year||a.year||0)||a.title.localeCompare(b.title,'ru'));
     if(config.sort==='rating')eligible.sort((a,b)=>Number(profileFor(b).score||0)-Number(profileFor(a).score||0));
     if(config.sort==='recent')eligible.sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+    if(eligible.some(t=>t.pinned))eligible.sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned));
     return eligible;
   }
   function uiField(name,el){
@@ -50,8 +69,8 @@ const LibraryPlus=(()=>{
     openInfo('Настройки библиотеки',box=>{
       const query=document.createElement('input');query.type='search';query.value=config.query;
       query.oninput=()=>{config.query=query.value;update();renderSaved();};
-      box.append(select('Сортировка','sort',[['recent','Недавно добавленные'],['title','По названию'],['year','Год выпуска'],['rating','Оценка каталога']],renderSaved),
-        select('Чтение','mode',[['all','Все'],['started','Чтение начато'],['unread','Чтение не начато']],renderSaved),uiField('Поиск в библиотеке',query));
+      box.append(select('Сортировка','sort',[['recent','Недавно добавленные'],['title','По названию'],['year','Год выпуска'],['rating','Оценка каталога'],['progress','По прогрессу чтения']],renderSaved),
+        select('Чтение','mode',[['all','Все'],['started','Чтение начато'],['unread','Чтение не начато'],['available','Есть непрочитанные главы'],['stale','Давно не читал · 30 дней']],renderSaved),uiField('Поиск в библиотеке',query));
       const category=document.createElement('input');category.maxLength=35;category.placeholder='Например, Хочу перечитать';
       const note=text('p','','note');
       box.append(uiField('Новая категория',category),action('Создать категорию',()=>{
@@ -155,14 +174,25 @@ const LibraryPlus=(()=>{
       for(const token of pendingDelete){window.App?.offlineRemove?.(token);delete jobs[token];}
       pendingDelete.clear();saveJobs();
     }
-    if(id==='home'||id==='saved'){scheduleBackup();if(config.notify&&Date.now()-lastCheck>45*60000)void newChapters(false);}
+    if(id==='home'||id==='saved'){syncWatches();scheduleBackup();if(config.notify&&Date.now()-lastCheck>45*60000)void newChapters(false);}
   }
   $('downloadsToggle').onclick=()=>{show('downloads');renderDownloads();};
   addEventListener('online',()=>{
     if(jobs[archive.id]?.note==='Ожидает Wi-Fi'&&(!config.wifi||App.wifiConnected?.()))tryDownload();
   });
-  const persistentKeys=['theme','mangaAppearanceV1','mangaReaderSettingsV1','mangaLibraryOptionsV1','mangaSourcesV1','mangaSearchFiltersV1',
+  const persistentKeys=['theme','mangaReadingGoalsV1','mangaDiscoveryPresets','mangaAppearanceV1','mangaReaderSettingsV1','mangaLibraryOptionsV1','mangaSourcesV1','mangaSearchFiltersV1',
     'mangaEditionChapterLinksV1','mangaTasteV1','chapterOrder','mangaUpdatesV1','mangaExperienceV2','mangaUpdatesFeedV2','mangaLinksV1','mangaVolumeStatsV1'];
+  // CRC32 detects damaged exports; old clients ignore this additional field.
+  const crcTable=Uint32Array.from({length:256},(_,i)=>{
+    for(let bit=0;bit<8;bit++)i=(i>>>1)^((i&1)?0xedb88320:0);
+    return i>>>0;
+  });
+  function checksum(pack){
+    let crc=0xffffffff;
+    for(const byte of new TextEncoder().encode(JSON.stringify(pack)))crc=(crc>>>8)^crcTable[(crc^byte)&255];
+    return ((crc^0xffffffff)>>>0).toString(16).padStart(8,'0');
+  }
+  function seal(pack){return JSON.stringify({...pack,crc32:checksum(pack)});}
   function snapshot(){
     const settings={};
     for(const key of persistentKeys){const v=localStorage.getItem(key);if(v!==null)settings[key]=v;}
@@ -176,7 +206,7 @@ const LibraryPlus=(()=>{
     const hasStats=['records','time','ratings','statuses'].some(key=>Object.keys(pack.stats[key]).length);
     if(!pack.saved.length&&!pack.history.length&&!pack.viewed.length&&!pack.mark&&!hasStats&&
       !Object.keys(pack.settings).length)return true;
-    const payload=JSON.stringify({...pack,at:0});
+    const payload=seal({...pack,at:0});
     if(payload===lastBackup)return true;
     const result=window.App?.backupLibrary?.(payload);
     backupFailed=result===false;
@@ -196,7 +226,7 @@ const LibraryPlus=(()=>{
     if(key==='chapterOrder')return ['oldest','newest'].includes(raw);
     let value;
     try{value=JSON.parse(raw);}catch{return false;}
-    if(key==='mangaUpdatesFeedV2'||key==='mangaLinksV1')return Array.isArray(value);
+    if(key==='mangaDiscoveryPresets'||key==='mangaUpdatesFeedV2'||key==='mangaLinksV1')return Array.isArray(value);
     if(!dict(value))return false;
     const strings=value=>Array.isArray(value)&&value.every(item=>textField(item,500));
     if(key==='mangaSourcesV1')return strings(value.disabled)&&strings(value.priority)&&textField(value.language,32);
@@ -221,6 +251,11 @@ const LibraryPlus=(()=>{
   function recover(raw){
     let pack;
     try{pack=JSON.parse(raw);}catch{return 'Не удалось прочитать файл JSON.';}
+    if(pack&&Object.prototype.hasOwnProperty.call(pack,'crc32')){
+      const expected=pack.crc32;
+      delete pack.crc32;
+      if(expected!==checksum(pack))return 'Контрольная сумма копии не совпадает. Выберите другую копию.';
+    }
     if(pack?.format!=='MangaShelf-library'||pack.version!==1||!Array.isArray(pack.saved)||!Array.isArray(pack.history)||!Array.isArray(pack.viewed))return 'Этот файл не является копией библиотеки МангаПолки.';
     if(pack.saved.length>20000||pack.history.length>20000||pack.viewed.length>20000)return 'Слишком большой список произведений.';
     const stats=pack.stats&&JSON.stringify(pack.stats);
@@ -280,7 +315,7 @@ const LibraryPlus=(()=>{
       note.id='libraryBackupNote';
       if(backupFailed)note.textContent='Не удалось обновить автоматическую копию. Доступен экспорт JSON.';
       box.append(note,action('Экспорт библиотеки',()=>{
-        const data=JSON.stringify(snapshot());
+        const data=seal(snapshot());
         if(window.App?.exportLibrary)App.exportLibrary(data);
         else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download='MangaShelf-library.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}
       },'suitePrimary'),action('Импорт библиотеки',()=>{
@@ -302,11 +337,52 @@ const LibraryPlus=(()=>{
     if($('libraryBackupNote'))$('libraryBackupNote').textContent=result;
   };
   window.libraryExportFinish=error=>{if($('libraryBackupNote'))$('libraryBackupNote').textContent=error||'Копия сохранена.';};
+  let nativeWatches=new Map(),watchSignature='';
+  function syncWatches(){
+    if(!window.App?.chapterWatches||!window.SourceManager)return;
+    const known=new Map();
+    if(config.notify&&SourceManager.language()==='ru'&&SourceManager.enabled().some(s=>s.name==='MangaDex')){
+      const followed=new Set(config.watchedTitles);
+      const catalog=window.GitHubCatalog?.current()?.doc;
+      const verified=new Map();
+      for(const row of catalog?.manga||[])if(row.mangaDexId)verified.set(normalizeTitle(row.title),row);
+      for(const item of savedTitles){
+        if(known.size>=500)break;
+        const key=normalizeTitle(item.title);
+        if(['Дроп','Прочитано'].includes(item.shelf)||config.notifyOnly&&!followed.has(key))continue;
+        const meta=verified.get(key);
+        const id=item.mangaDexId||(meta&&SourceManager.sameWork(item,meta)?meta.mangaDexId:null);
+        if(id&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))known.set(id,{id,title:item.title});
+      }
+    }
+    const raw=JSON.stringify([...known.values()]),signature=JSON.stringify([raw,config.watchHours,config.watchWifi]);
+    nativeWatches=known;
+    if(signature===watchSignature)return;
+    App.chapterWatches(raw,Number(config.watchHours)||12,!!config.watchWifi);
+    watchSignature=signature;
+  }
+  async function openWatched(id,chapterId){
+    syncWatches();
+    const item=nativeWatches.get(id);
+    if(!item)return;
+    const source=OpenCatalogs.mangaDex,t={...item,mangaDexId:id,editionLanguage:'ru'};
+    const token=session;
+    try{
+      const editions=await source.editions(t,'ru');
+      if(session!==token)return;
+      const rows=editions.find(e=>e.language==='ru'&&e.rows.some(r=>r.id===chapterId))?.rows;
+      if(!rows)throw Error('Глава больше не указана в русском оглавлении.');
+      await openTitle(source,t,rows);
+      if(selected?.t===t)start(rows.findIndex(r=>r.id===chapterId));
+    }catch{if(session===token)openInfo('Новая глава',box=>box.append(text('p','Главу пока не удалось открыть.'),action('Повторить',()=>{box.closest('dialog').close();void openWatched(id,chapterId);},'suiteButton')));}
+  }
   function notificationOptions(){
     openInfo('Уведомления о выпусках',box=>{
       box.append(toggle('Уведомлять о новых главах','notify',enabled=>{if(enabled)window.App?.notifyPermission?.();}),
         toggle('Только выбранные тайтлы','notifyOnly'),
-        text('p','Проверка выполняется при открытом приложении.','note'));
+        select('Интервал фоновой проверки','watchHours',[[2,'2 часа'],[6,'6 часов'],[12,'12 часов'],[24,'Сутки']]),
+        toggle('Фоновая проверка только в безлимитной сети','watchWifi'),
+        text('p','В фоне проверяются русские главы MangaDex для опознанных произведений. Android может отложить проверку. Остальные источники проверяются в приложении.','note'));
       const filter=document.createElement('input');filter.type='search';filter.placeholder='Название с полки';
       filter.setAttribute('aria-label','Найти тайтл для уведомлений');
       const list=text('div');
@@ -370,7 +446,7 @@ const LibraryPlus=(()=>{
           if(added){
             const name=item.title+' · '+added+' нов.';
             messages.push(name);
-            if(!config.notifyOnly||config.watchedTitles.includes(key))notify.push(name);
+            if((!config.notifyOnly||config.watchedTitles.includes(key))&&![...nativeWatches.values()].some(w=>normalizeTitle(w.title)===key))notify.push(name);
           }
         }
         watched[key]=Math.max(prior||0,top);
@@ -444,6 +520,6 @@ const LibraryPlus=(()=>{
   if(config.notify)setTimeout(()=>{if(screen==='home')void newChapters(false);},8000);
   setInterval(()=>{if(config.notify&&(screen==='home'||screen==='saved')&&Date.now()-lastCheck>45*60000)void newChapters(false);},15*60000);
   scheduleBackup();
-  return {categories,categoryLabel:label=>labels[label]||label,visible,offline,localList,localOpen,finished,screenChanged,scheduleBackup,flushBackup,recover,yearData,updates,backupDialog,notificationOptions,newChapters};
+  return {syncWatches,openWatched,categories,categoryLabel:label=>labels[label]||label,visible,offline,localList,localOpen,finished,screenChanged,scheduleBackup,flushBackup,recover,yearData,updates,backupDialog,notificationOptions,newChapters};
 })();
 window.LibraryPlus=LibraryPlus;

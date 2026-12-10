@@ -2,7 +2,7 @@
 
 const ReaderPlus=(()=>{
   const key='mangaReaderSettingsV1';
-  const base={mode:'vertical',direction:'ltr',crop:false,brightness:-1,zoom:100,auto:true,wake:false,taps:'panels'};
+  const base={background:'theme',mode:'vertical',direction:'ltr',crop:false,brightness:-1,zoom:100,auto:true,wake:false,taps:'panels'};
   let config={...base};
   try{config={...base,...JSON.parse(localStorage.getItem(key)||'{}')};}catch{}
   const reader=$('reader'),pages=$('strip');
@@ -14,6 +14,7 @@ const ReaderPlus=(()=>{
     return document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)?.closest('.page');
   };
   function apply(){
+    reader.style.backgroundColor=({black:'#000000',graphite:'#141418',paper:'#f4f0e7'})[config.background]||'';
     reader.dataset.layout=config.mode;
     reader.dataset.direction=config.direction;
     reader.style.setProperty('--reading-zoom',String(config.zoom/100));
@@ -53,9 +54,39 @@ const ReaderPlus=(()=>{
     function showValue(){value.textContent=field==='brightness'&&Number(input.value)<0?'Системная':input.value+'%';}
     input.oninput=()=>{showValue();change(field,Number(input.value));};showValue();return row;
   }
+  function pageControls(box,owner,current,page){
+    const number=Number(page.dataset.page)+1,total=Number(page.dataset.total);
+    const input=document.createElement('input');
+    input.type='number';input.inputMode='numeric';input.min=1;input.max=total;input.value=number;
+    const jump=n=>{
+      if(!Number.isInteger(n)||n<1||n>total){input.reportValidity();return;}
+      const target=pages.querySelector('.page[data-i="'+page.dataset.i+'"][data-page="'+(n-1)+'"]');
+      if(!target)return;
+      box.closest('dialog').close();
+      restoreAnchor(target,0,session);
+      queueSave();
+    };
+    const label='Страница из '+total;
+    box.append(control(label,input),action('Перейти к странице',()=>jump(input.valueAsNumber),'suiteButton'));
+    // Page offsets belong to a particular translation and pagination.
+    const edition=window.UnifiedChapters?.route(owner,current)||{s:owner.s,t:owner.t,row:current};
+    const route=JSON.stringify([edition.s.name,edition.t.id,edition.row.id,total]);
+    const bookmarks={...(config.bookmarks||{})};
+    const stored=Array.isArray(bookmarks[route])?bookmarks[route]:[];
+    const marked=stored.includes(number);
+    box.append(action(marked?'Удалить закладку на этой странице':'Закладка на странице '+number,()=>{
+      const next=marked?stored.filter(n=>n!==number):[...stored,number].sort((a,b)=>a-b);
+      if(next.length)bookmarks[route]=next;else delete bookmarks[route];
+      change('bookmarks',bookmarks);
+      box.closest('dialog').close();
+    },'suiteButton'));
+    for(const n of stored)box.append(action('К закладке · '+n,()=>jump(n),'suiteButton'));
+  }
   function options(){
+    const focus=point()||pages.querySelector('.page.loaded[data-i="'+currentIndex+'"]');
     openInfo('Настройки чтения',box=>{
       box.append(select('Режим','mode',[['vertical','Вертикальный'],['horizontal','Горизонтальный'],['webtoon','Вебтун']]),
+        select('Фон страниц','background',[['theme','Как в приложении'],['black','Чёрный'],['graphite','Графит'],['paper','Бумага']]),
         select('Направление страниц','direction',[['ltr','Слева направо'],['rtl','Справа налево']]),
         select('Зоны касания','taps',[['panels','Любое касание скрывает панели'],['edges','Края листают · центр скрывает панели'],['reverse','Края листают в обратном порядке']]),
         range('Яркость','brightness',-1,100,1),range('Масштаб','zoom',75,200,5),
@@ -63,6 +94,7 @@ const ReaderPlus=(()=>{
         flag('Не выключать экран при чтении','wake'));
       const owner=selected,current=owner?.rows[currentIndex];
       if(current){
+        if(focus?.dataset.i===String(currentIndex))pageControls(box,owner,current,focus);
         const completed=ReadingStats.isRead(owner.t,current,owner.s.name);
         const mark=action(completed?'Глава отмечена прочитанной':'Отметить главу прочитанной',()=>{
           ReadingStats.markDone(owner.t,current,owner.s.name,'manual');

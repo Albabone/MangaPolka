@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ru.shelf.reader" android:versionCode="20" android:versionName="2.1.4">
+    package="ru.shelf.reader" android:versionCode="21" android:versionName="2.3.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -36,6 +36,7 @@
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
+        <service android:name=".ChapterWatchJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <service android:name=".ReleaseCheckJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <provider android:name=".UpdateProvider" android:authorities="ru.shelf.reader.update" android:exported="false" android:grantUriPermissions="true" />
         <provider android:name=".ShareCardProvider" android:authorities="ru.shelf.reader.year" android:exported="false" android:grantUriPermissions="true" />

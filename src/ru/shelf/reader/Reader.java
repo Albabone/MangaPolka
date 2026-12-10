@@ -251,6 +251,15 @@ public class Reader extends Activity {
                 else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             });
         }
+        @JavascriptInterface public String diagnosticInfo(){
+            org.json.JSONObject info=new org.json.JSONObject();
+            try{
+                info.put("version",getPackageManager().getPackageInfo(getPackageName(),0).versionName);
+                HttpResponseCache cache=HttpResponseCache.getInstalled();
+                if(cache!=null)info.put("httpBytes",cache.size());
+            }catch(Exception ignored){}
+            return info.toString();
+        }
         @JavascriptInterface public String releaseRepository(){
             String repo=ReleaseClient.prefs(Reader.this).getString("repo","");
             if(!repo.isEmpty())return repo;
@@ -371,6 +380,9 @@ public class Reader extends Activity {
         }
         @JavascriptInterface public void importLibrary(){
             runOnUiThread(()->openStatsPicker(android.content.Intent.ACTION_OPEN_DOCUMENT,IMPORT_LIBRARY));
+        }
+        @JavascriptInterface public void chapterWatches(String works,int hours,boolean wifi){
+            ChapterWatchJob.configure(Reader.this,works,hours,wifi);
         }
         @JavascriptInterface public void notifyPermission(){
             if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -813,6 +825,13 @@ public class Reader extends Activity {
     private void receiveShare(android.content.Intent intent){
         if(intent==null)return;
         String action=intent.getAction();
+        if("ru.shelf.reader.WATCH_CHAPTER".equals(action)){
+            Uri uri=intent.getData();
+            String work=intent.getStringExtra("work"),chapter=uri==null?null:uri.getLastPathSegment();
+            if(work!=null&&chapter!=null&&work.matches("[a-f0-9-]{36}")&&chapter.matches("[a-f0-9-]{36}"))
+                web.evaluateJavascript("window.LibraryPlus?.openWatched("+JSONObject.quote(work)+","+JSONObject.quote(chapter)+")",null);
+            setIntent(new android.content.Intent(this,Reader.class));return;
+        }
         if(!android.content.Intent.ACTION_SEND.equals(action)&&!android.content.Intent.ACTION_SEND_MULTIPLE.equals(action))return;
         if(sitePanel!=null)closeSite(false);
         try{

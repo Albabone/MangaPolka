@@ -51,7 +51,7 @@ const SourceManager=(()=>{
   }
   function saveSettings(){
     localStorage.setItem(key,JSON.stringify(config));lookupRows.clear();settingsRevision++;
-    window.personalChanged?.();window.LibraryPlus?.scheduleBackup();
+    window.personalChanged?.();window.LibraryPlus?.scheduleBackup();window.LibraryPlus?.syncWatches?.();
   }
   function rememberStatus(source,error,sourceResult=false){
     const prior=savedStatuses[source.name];
@@ -317,7 +317,7 @@ const SourceManager=(()=>{
     }
     return row;
   }
-  function searchWorks(hits,query,metadata){
+  function searchWorks(hits,query,metadata,localRows=window.GitHubCatalog?.results(query)||[]){
     const groups=mergeHits(hits,query);
     if(metadata?.title&&!groups.some(work=>sameWork(work.t,metadata))&&!excludedTitle(metadata.title)){
       const known=workRecord(metadata);
@@ -327,7 +327,7 @@ const SourceManager=(()=>{
         coverSource:adapter,entries:[],metadata,exact:true});
     }
     const catalogSource={name:'Каталог GitHub · сведения',ref:'https://github.com/'};
-    for(const entry of window.GitHubCatalog?.results(query)||[]){
+    for(const entry of localRows){
       if(!groups.some(group=>sameWork(group.t,entry))&&!excludedTitle(entry.title)){
         groups.push({t:{...entry,discoveryHint:true,
           canonicalId:catalogIdentity([entry])},coverSource:catalogSource,entries:[],exact:false});
@@ -454,12 +454,24 @@ const SourceManager=(()=>{
     const first=new Map(),errors=new Map(cached?.errors),cards=new Map();
     let aliasResult=cached?.expanded,completed=0,timer=0,searchComplete=false;
     const filteredDocs=new Map(cached?.docs);
+    let localPage=window.GitHubCatalog?.page?.(query,null,40);
+    const localRows=localPage?.rows.slice()||window.GitHubCatalog?.results(query)||[];
+    let visible=40;
+    const more=action('Ещё результаты',()=>{
+      if(token!==generation)return;
+      if(localPage?.next){
+        localPage=GitHubCatalog.page(query,localPage.next,40);
+        localRows.push(...localPage.rows);
+      }
+      visible+=40;
+      paint();
+    },'suiteButton');
     function paint(){
       if(token!==generation||screen!=='home')return;
-      const groups=searchWorks(hits.values(),query,aliasResult?.metadata);
+      const groups=searchWorks(hits.values(),query,aliasResult?.metadata,localRows);
       for(const work of groups){const cache=filteredDocs.get(work.canonicalId||work.t.canonicalId);if(cache){work.filterMeta=cache.filterMeta;work.editions=cache.editions;}}
       const filtered=groups.filter(work=>(!window.Experience||Experience.catalogFormat(work.t,work))&&(!window.SearchPlus||SearchPlus.accept(work.t,work)));
-      const shown=SearchPlus.sorted(filtered,query).slice(0,40);
+      const shown=SearchPlus.sorted(filtered,query).slice(0,visible);
       window.SearchPlus?.results(shown);
       const active=new Set();
       let previous=null;
@@ -490,7 +502,8 @@ const SourceManager=(()=>{
         previous=view.card;
       }
       for(const [key,view] of cards)if(!active.has(key)){view.card.remove();cards.delete(key);}
-      if(shown.length)revealTitlePanel();
+      if(filtered.length>visible||localPage?.next)results.append(more);else more.remove();
+      if(shown.length||localPage?.next)revealTitlePanel();
       return shown.length;
     }
     function repaint(){if(!timer)timer=setTimeout(()=>{timer=0;paint();},cards.size?100:0);}
@@ -523,7 +536,7 @@ const SourceManager=(()=>{
     clearTimeout(timer);
     if(window.SearchPlus?.hasFilters()){
       count.textContent='Сверяем фильтры…';
-      const items=searchWorks(hits.values(),query,aliasResult?.metadata);
+      const items=searchWorks(hits.values(),query,aliasResult?.metadata,localRows);
       for(const work of items)Object.assign(work,filteredDocs.get(work.canonicalId||work.t.canonicalId));
       await SearchPlus.enrich(items,controller.signal);
       if(token!==generation||screen!=='home')return;
@@ -857,6 +870,13 @@ const SourceManager=(()=>{
   $('readerSource').onclick=()=>switchPicker(selected?.rows[currentIndex]);
   addEventListener('online',()=>{if(screen==='sourceSettings')void checks(false);});
   setInterval(()=>{if(screen==='home'&&!$('welcome').hidden&&!document.hidden)void checks(false);},30*60000);
-  return {cancelSearch,enabled,explicitSource:s=>config.priority.includes(s.name),sourcePriority,sameWork,workMatcher,catalogIdentity,search,language,labelLang,recordReadCheck,detail,switchPicker,matchChapter,mergeHits,identity,chapterCredit,showSettings,showSourcePicker,synopsis,resumeSpot,recent,openWork,editions:optionsFor,knownLanguage:s=>defaultLanguage[s.name],findTitleEditions,recoverChapter,findChapterAlternatives,loadEdition:sourceOptions};
+  function diagnosticLines(){
+    return all().map(source=>{
+      const status=savedStatuses[source.name];
+      const result=status?.at?(status.ok?'поиск ответил':(String(status.message).match(/HTTP [0-9]{3}/)?.[0]||'ошибка подключения')):'ещё не проверен';
+      return 'Устройство · '+source.name+' · '+result+(status?.readAt?' · открытие главы '+new Date(status.readAt).toLocaleDateString('ru'):'');
+    });
+  }
+  return {diagnosticLines,cancelSearch,enabled,explicitSource:s=>config.priority.includes(s.name),sourcePriority,sameWork,workMatcher,catalogIdentity,search,language,labelLang,recordReadCheck,detail,switchPicker,matchChapter,mergeHits,identity,chapterCredit,showSettings,showSourcePicker,synopsis,resumeSpot,recent,openWork,editions:optionsFor,knownLanguage:s=>defaultLanguage[s.name],findTitleEditions,recoverChapter,findChapterAlternatives,loadEdition:sourceOptions};
 })();
 window.SourceManager=SourceManager;

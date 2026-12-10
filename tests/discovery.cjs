@@ -18,3 +18,18 @@ test('Author and theme match without becoming exact identity aliases',()=>{
   assert.equal(find('miura')[0].id,3);assert.equal(find('dark fantasy')[0].id,3);
   assert.deepEqual(find('miura',true),[]);
 });
+test('paged ranking retains tied matches and corrects keyboard layout without changing identity',()=>{
+  const find=build([...rows,...Array.from({length:105},(_,i)=>({id:i+4,title:'Хроники '+i}))]);
+  const ids=[];
+  let cursor=null;
+  do{
+    const page=find.page('хроники',cursor,17);
+    ids.push(...page.rows.map(r=>r.id));
+    cursor=page.next;
+  }while(cursor);
+  assert.equal(new Set(ids).size,105);
+  assert.equal(ids.length,105);
+  assert.equal(find(',thcthr')[0].id,3);
+  assert.equal(find('иукыукл')[0].id,3);
+  assert.deepEqual(find(',thcthr',true),[]);
+});
