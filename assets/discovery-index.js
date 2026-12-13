@@ -52,15 +52,18 @@ const DiscoveryIndex=(()=>{
         if(words.length>=2)fields.push(words.map(w=>w[0]).join(''));
       }
       const summary=typeof row.description==='string'?fold(row.description.slice(0,2000)):'';
-      const keys=grams(summary);
-      for(const name of [...names,...fields]){
-        for(const g of grams(name))keys.add(g);
-        for(const c of new Set(name)){
-          if(!initial.has(c))initial.set(c,new Set());
-          initial.get(c).add(i);
+      // Rows arrive in index order. Skip repeated occurrences within the same row.
+      function post(index,key){
+        const list=index.get(key);
+        if(!list)index.set(key,[i]);
+        else if(list[list.length-1]!==i)list.push(i);
+      }
+      for(const field of [...names,...fields,summary]){
+        for(let pos=0;pos<field.length;pos++){
+          post(initial,field[pos]);
+          if(pos)post(postings,field.slice(pos-1,pos+1));
         }
       }
-      for(const g of keys){if(!postings.has(g))postings.set(g,[]);postings.get(g).push(i);}
       return {row,names,fields,summary};
     });
     function candidates(q){

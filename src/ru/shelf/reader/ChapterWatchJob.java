@@ -29,6 +29,7 @@ public final class ChapterWatchJob extends JobService {
             if(!items.equals(p.getString("items","")))p.edit().putString("items",items).apply();
             JobScheduler scheduler=c.getSystemService(JobScheduler.class);
             if(list.length()==0){if(scheduler.getPendingJob(ID)!=null)scheduler.cancel(ID);return;}
+            p.edit().putBoolean("wifiOnly",wifi).apply();
             int network=wifi?JobInfo.NETWORK_TYPE_UNMETERED:JobInfo.NETWORK_TYPE_ANY;
             long interval=Math.max(2,Math.min(48,hours))*3600000L;
             JobInfo previous=scheduler.getPendingJob(ID);
@@ -68,6 +69,11 @@ public final class ChapterWatchJob extends JobService {
             JSONArray list=new JSONArray(settings);
             int start=p.getInt("offset",0);
             for(int i=0;i<Math.min(list.length(),6)&&!Thread.currentThread().isInterrupted();i++){
+                if(p.getBoolean("wifiOnly",false)){
+                    android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+                    android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
+                    if(caps==null||!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI))break;
+                }
                 int pos=(start+i)%list.length();
                 JSONObject work=list.getJSONObject(pos);
                 String id=work.getString("id");

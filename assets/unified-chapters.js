@@ -163,6 +163,7 @@ const UnifiedChapters=(()=>{
     const recent=v=>rememberedRoute?.source===v.s.name&&Date.now()-rememberedRoute.at<14*86400000;
     candidates.sort((a,b)=>Number(explicit(b))-Number(explicit(a))||
       Number(pinned(b))-Number(pinned(a))||
+      (pinned(a)&&pinned(b)?window.SourceManager.sourcePriority(a.s)-window.SourceManager.sourcePriority(b.s):0)||
       Number((cooldown.get(a.s.name)||0)>Date.now())-Number((cooldown.get(b.s.name)||0)>Date.now())||
       Number(recent(b))-Number(recent(a)));
     let failure;
@@ -191,7 +192,7 @@ const UnifiedChapters=(()=>{
       cooldown.delete(result.variant.s.name);
       if(!result.variant.row.local){
         persist(owner,result.variant);
-        window.SourceManager?.recordReadCheck(result.variant.s,variantLanguage(result.variant));
+        window.SourceManager?.recordReadCheck(result.variant.s,variantLanguage(result.variant),owner.t);
       }
       return result;
     }

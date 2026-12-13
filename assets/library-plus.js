@@ -294,7 +294,7 @@ const LibraryPlus=(()=>{
       const old=JSON.parse(imported);
       const initialized=localStorage.getItem(configKey)!==null;
       if(!initialized&&Array.isArray(old.watchedTitles))nextConfig.watchedTitles=old.watchedTitles.filter(name=>textField(name,500));
-      if(!initialized)for(const field of ['sort','mode','wifi','autoDelete','notify','notifyOnly']){
+      if(!initialized)for(const field of ['sort','mode','wifi','autoDelete','notify','notifyOnly','watchHours','watchWifi']){
         if(typeof old[field]===typeof base[field])nextConfig[field]=old[field];
       }
       nextConfig.categories=[...new Set([...nextConfig.categories,...old.categories.filter(n=>textField(n,35))])];
@@ -381,7 +381,7 @@ const LibraryPlus=(()=>{
       box.append(toggle('Уведомлять о новых главах','notify',enabled=>{if(enabled)window.App?.notifyPermission?.();}),
         toggle('Только выбранные тайтлы','notifyOnly'),
         select('Интервал фоновой проверки','watchHours',[[2,'2 часа'],[6,'6 часов'],[12,'12 часов'],[24,'Сутки']]),
-        toggle('Фоновая проверка только в безлимитной сети','watchWifi'),
+        toggle('Фоновая проверка только по безлимитному Wi-Fi','watchWifi'),
         text('p','В фоне проверяются русские главы MangaDex для опознанных произведений. Android может отложить проверку. Остальные источники проверяются в приложении.','note'));
       const filter=document.createElement('input');filter.type='search';filter.placeholder='Название с полки';
       filter.setAttribute('aria-label','Найти тайтл для уведомлений');

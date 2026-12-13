@@ -60,8 +60,23 @@ const SourceManager=(()=>{
     clearTimeout(cacheStatusTimer);
     cacheStatusTimer=setTimeout(()=>{try{localStorage.setItem(statusKey,JSON.stringify(savedStatuses));}catch{}},350);
   }
-  function recordReadCheck(source,lang){
+  const proofKey='mangaRecentReadProofsV1';
+  let proofs={};
+  try{proofs=JSON.parse(localStorage.getItem(proofKey))||{};}catch{}
+  function hasReadProof(t){
+    const row=proofs[catalogIdentity([t])];
+    return !!row&&row.at>Date.now()-14*86400000&&enabled().some(s=>s.name===row.source);
+  }
+  function recordReadCheck(source,lang,title){
     if(!all().includes(source))return;
+    if(title?.title){
+      const key=catalogIdentity([title]),now=Date.now();
+      if(!proofs[key]||proofs[key].source!==source.name||now-proofs[key].at>3600000){
+        const recent=Object.entries(proofs).filter(([id,p])=>id!==key&&p.at>now-14*86400000);
+        proofs=Object.fromEntries([...recent.slice(-199),[key,{source:source.name,at:now,language:lang}]]);
+        try{localStorage.setItem(proofKey,JSON.stringify(proofs));}catch{}
+      }
+    }
     const previous=savedStatuses[source.name];
     if(previous?.readLanguage===lang&&Date.now()-previous.readAt<3600000)return;
     savedStatuses[source.name]={...previous,readAt:Date.now(),readLanguage:lang};
@@ -907,6 +922,6 @@ const SourceManager=(()=>{
       return 'Устройство · '+source.name+' · '+result+(status?.readAt?' · открытие главы '+new Date(status.readAt).toLocaleDateString('ru'):'');
     });
   }
-  return {diagnosticLines,cancelSearch,enabled,explicitSource:s=>config.priority.includes(s.name),sourcePriority,sameWork,workMatcher,catalogIdentity,search,language,labelLang,recordReadCheck,detail,switchPicker,matchChapter,mergeHits,identity,chapterCredit,showSettings,showSourcePicker,synopsis,resumeSpot,recent,openWork,editions:optionsFor,knownLanguage:s=>defaultLanguage[s.name],findTitleEditions,recoverChapter,findChapterAlternatives,loadEdition:sourceOptions};
+  return {hasReadProof,diagnosticLines,cancelSearch,enabled,explicitSource:s=>config.priority.includes(s.name),sourcePriority,sameWork,workMatcher,catalogIdentity,search,language,labelLang,recordReadCheck,detail,switchPicker,matchChapter,mergeHits,identity,chapterCredit,showSettings,showSourcePicker,synopsis,resumeSpot,recent,openWork,editions:optionsFor,knownLanguage:s=>defaultLanguage[s.name],findTitleEditions,recoverChapter,findChapterAlternatives,loadEdition:sourceOptions};
 })();
 window.SourceManager=SourceManager;
