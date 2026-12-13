@@ -33,3 +33,9 @@ test('paged ranking retains tied matches and corrects keyboard layout without ch
   assert.equal(find('иукыукл')[0].id,3);
   assert.deepEqual(find(',thcthr',true),[]);
 });
+
+test('description is searchable but does not establish identity',()=>{
+  const find=build([{id:1,title:'Путешествие',description:'Герои исследуют подземелья.'}]);
+  assert.equal(find('подземелья')[0].id,1);
+  assert.deepEqual(find('подземелья',true),[]);
+});

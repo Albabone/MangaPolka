@@ -456,13 +456,34 @@ const SourceManager=(()=>{
     const filteredDocs=new Map(cached?.docs);
     let localPage=window.GitHubCatalog?.page?.(query,null,40);
     const localRows=localPage?.rows.slice()||window.GitHubCatalog?.results(query)||[];
-    let visible=40;
+    let visible=40,remote=null,remoteSlots=[],remoteBusy=false;
+    const remoteIds=new Set(localRows.map(row=>row.id));
+    async function readRemote(){
+      if(remoteBusy||!remoteSlots.length||controller.signal.aborted)return;
+      remoteBusy=true;
+      const batch=remoteSlots.splice(0,2);
+      try{
+        const results=await Promise.allSettled(batch.map(i=>remote.read(i)));
+        if(token!==generation||controller.signal.aborted)return;
+        for(const result of results){
+          if(result.status!=='fulfilled')continue;
+          const find=DiscoveryIndex.build(result.value);
+          let cursor=null;
+          do{
+            const page=find.page(query,cursor,100);
+            for(const row of page.rows)if(!remoteIds.has(row.id)){remoteIds.add(row.id);localRows.push(row);}
+            cursor=page.next;
+          }while(cursor);
+        }
+      }finally{remoteBusy=false;if(token===generation)paint();}
+    }
     const more=action('Ещё результаты',()=>{
       if(token!==generation)return;
       if(localPage?.next){
         localPage=GitHubCatalog.page(query,localPage.next,40);
         localRows.push(...localPage.rows);
       }
+      if(remoteSlots.length)void readRemote();
       visible+=40;
       paint();
     },'suiteButton');
@@ -502,12 +523,21 @@ const SourceManager=(()=>{
         previous=view.card;
       }
       for(const [key,view] of cards)if(!active.has(key)){view.card.remove();cards.delete(key);}
-      if(filtered.length>visible||localPage?.next)results.append(more);else more.remove();
-      if(shown.length||localPage?.next)revealTitlePanel();
+      if(filtered.length>visible||localPage?.next||remoteSlots.length)results.append(more);else more.remove();
+      if(shown.length||localPage?.next||remoteSlots.length)revealTitlePanel();
+      more.disabled=remoteBusy;
+      if(shown.length)results.querySelector('.noSearchResults')?.remove();
+      if(searchComplete&&shown.length)count.textContent=shown.length+' тайтл(ов) · '+(list.length-errors.size)+' из '+list.length+' источников ответили';
       return shown.length;
     }
     function repaint(){if(!timer)timer=setTimeout(()=>{timer=0;paint();},cards.size?100:0);}
     paint();
+    if(query.length>=2&&window.GitHubCatalog?.repo()&&GitHubCatalog.browseSegments){
+      GitHubCatalog.browseSegments(GitHubCatalog.repo(),controller.signal).then(manifest=>{
+        if(token!==generation||controller.signal.aborted)return;
+        remote=manifest;remoteSlots=remote.candidates(query);return readRemote();
+      }).catch(()=>{});
+    }
     const main=cached?Promise.resolve():limited(list,async s=>{
       if(controller.signal.aborted)return;
       try{
@@ -554,7 +584,7 @@ const SourceManager=(()=>{
     if(!total){
       revealTitlePanel();
       const fix=window.SearchPlus?.correction(query);if(fix)results.append(fix);
-      results.append(text('p',errors.size?'Часть источников сейчас недоступна. Попробуйте другое название или проверьте подключения.':'Попробуйте русское, английское или оригинальное название.','note'));
+      results.append(text('p',errors.size?'Часть источников сейчас недоступна. Попробуйте другое название или проверьте подключения.':'Попробуйте русское, английское или оригинальное название.','note noSearchResults'));
     }
     if(errors.size){
       const summary=text('details','','sourceErrors');

@@ -51,7 +51,8 @@ const DiscoveryIndex=(()=>{
         const words=name.split(' ');
         if(words.length>=2)fields.push(words.map(w=>w[0]).join(''));
       }
-      const keys=new Set();
+      const summary=typeof row.description==='string'?fold(row.description.slice(0,2000)):'';
+      const keys=grams(summary);
       for(const name of [...names,...fields]){
         for(const g of grams(name))keys.add(g);
         for(const c of new Set(name)){
@@ -60,7 +61,7 @@ const DiscoveryIndex=(()=>{
         }
       }
       for(const g of keys){if(!postings.has(g))postings.set(g,[]);postings.get(g).push(i);}
-      return {row,names,fields};
+      return {row,names,fields,summary};
     });
     function candidates(q){
       const lists=[...grams(q)].map(k=>postings.get(k)||[]).sort((a,b)=>a.length-b.length);
@@ -83,8 +84,8 @@ const DiscoveryIndex=(()=>{
       const compare=(a,b)=>b.rank-a.rank||a.id-b.id;
       let eligible=0;
       for(const id of ids){
-        const {names,fields}=records[id];
-        const match=term=>Math.max(0,...names.map(n=>score(term,n)),...fields.map(n=>score(term,n)*.45));
+        const {names,fields,summary}=records[id];
+        const match=term=>Math.max(term.length>=4&&summary.includes(term)?20:0,...names.map(n=>score(term,n)),...fields.map(n=>score(term,n)*.45));
         const rank=Math.max(match(q),corrected&&corrected!==q?match(corrected)*.68:0);
         const item={id,rank};
         if(!rank||(after&&compare(item,after)<=0))continue;

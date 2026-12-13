@@ -8,10 +8,10 @@ const implementation=fs.readFileSync(path.join(__dirname,'../assets/github-integ
 const files=['sources','manga','alternatives','blocked'];
 const sample='1deb55ca-ceae-4bc1-a8c0-263523e025c3';
 const remote='59f47645-66a9-443e-8228-788313c3ae3c';
-function boot(){
+function boot(request){
   const data=new Map();
   const window={};
-  vm.runInNewContext(implementation,{DiscoveryIndex:require('../assets/discovery-index.js'),window,crypto,TextEncoder,normalizeTitle:value=>value.toLowerCase(),localStorage:{
+  vm.runInNewContext(implementation,{DiscoveryIndex:require('../assets/discovery-index.js'),window,crypto,TextEncoder,request,atob,normalizeTitle:value=>value.toLowerCase(),localStorage:{
     getItem:key=>data.get(key)||null,setItem:(key,value)=>data.set(key,value)
   }});
   window.GitHubCatalog.configure('example/MangaPolka-Catalog');
@@ -67,4 +67,15 @@ test('unchanged verified catalog files require only the version manifest',async(
   const result=await catalog.fetchSnapshot(name=>{loaded.push(name);return fixture.fetch(name);},snapshot);
   assert.deepEqual(loaded,['version.json']);
   assert.deepEqual(result.doc,snapshot.doc);
+});
+test('segment directory skips unrelated pages and rejects damaged content',async()=>{
+  let raw=JSON.stringify([{id:'berserk',title:'Берсерк',names:['Berserk']}]);
+  const sha256=require('node:crypto').createHash('sha256').update(raw).digest('hex');
+  const pages=[0,255].map(value=>({sha256,count:1,grams:Buffer.alloc(128,value).toString('base64')}));
+  const catalog=boot(async url=>({url,body:url.endsWith('manifest.json')?JSON.stringify({schema:2,version:1,count:2,pages}):raw}));
+  const directory=await catalog.browseSegments(catalog.repo());
+  assert.deepEqual([...directory.candidates('Берсерк')],[1]);
+  assert.equal((await directory.read(1))[0].id,'berserk');
+  raw='[]';
+  await assert.rejects(directory.read(1),/Повреждён сегмент/);
 });

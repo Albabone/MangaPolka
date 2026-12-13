@@ -125,3 +125,13 @@ test('Android serves every script and stylesheet loaded by the app shell',()=>{
   }
   assert.equal(allowed.test('/login.js'),false);
 });
+for(const code of [403,404,429,500]){
+  test('HTTP '+code+' falls back to the same chapter in Russian',async()=>{
+    const {chapters}=boot();
+    const broken=edition('failed',[row('first','1.03')],async()=>{throw Error('HTTP '+code);});
+    const other=edition('other',[row('next','1.3'),row('right','1.03')]);
+    const [target]=chapters.merge([broken,other]);
+    const result=await chapters.resolve({s:broken.s,t:{title:'Test'}},target,1);
+    assert.equal(result.variant.row.id,'right');
+  });
+}
