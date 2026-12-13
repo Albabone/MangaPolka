@@ -325,7 +325,23 @@ const ReadingStats=(()=>{
       if(taste.genres.length)box.append(text('p',taste.genres.join(' · ')));
       if(taste.authors.length)box.append(text('p',taste.authors.join(' · ')));
     }
-    calendar(box,days,date);graph(box,days,date);
+    const goals=document.createElement('details');
+    goals.append(text('summary','Мои цели чтения'));
+    let targets={};
+    try{targets=JSON.parse(localStorage.getItem('mangaReadingGoalsV1'))||{};}catch{}
+    for(const [key,label,done] of [['day','День',past(dateKey)],['week','Неделя',past(monday)],['month','Месяц',past(dateKey.slice(0,7)+'-01')]]){
+      const row=text('label','','readerOption'),input=document.createElement('input'),note=text('small','','note');
+      input.type='number';input.inputMode='numeric';input.min=0;input.max=10000;
+      input.value=targets[key]||'';input.placeholder='Без цели';input.setAttribute('aria-label','Цель · '+label);
+      const draw=()=>{note.textContent=targets[key]?done+' / '+targets[key]+' гл.':'';};
+      input.onchange=()=>{
+        if(!input.checkValidity()){input.reportValidity();return;}
+        targets[key]=Number(input.value);localStorage.setItem('mangaReadingGoalsV1',JSON.stringify(targets));
+        window.LibraryPlus?.scheduleBackup();draw();
+      };
+      draw();row.append(text('span',label),input,note);goals.append(row);
+    }
+    box.append(goals);calendar(box,days,date);graph(box,days,date);
     box.append(text('h2','Достижения'),achievements(total));
     const transfer=text('div','','graphTools');
     transfer.append(action('Экспорт JSON',exportFile,'suiteButton'),action('Импорт JSON',importFile,'suiteButton'));

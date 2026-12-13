@@ -2,7 +2,7 @@
 
 const SearchPlus=(()=>{
   const key='mangaSearchFiltersV1';
-  const base={want:[],omit:[],match:'all',order:'relevance',reverse:false,source:'',age:'',days:'',library:'',readable:false,adult:false,included:[],excluded:[],year:'',rating:'',status:'',chapters:'',russian:false,language:''};
+  const base={want:[],omit:[],match:'all',order:'relevance',reverse:false,source:'',age:'',days:'',library:'',readable:false,verified:false,adult:false,included:[],excluded:[],year:'',rating:'',status:'',chapters:'',russian:false,language:''};
   let config={...base},last=[],catalogList=[];
   try{config={...base,...JSON.parse(localStorage.getItem(key)||'{}')};}catch{}
   const genresActive=()=>config.included.length>0||config.excluded.length>0;
@@ -75,7 +75,7 @@ const SearchPlus=(()=>{
   }
   function badge(){
     const n=config.want.length+config.omit.length+config.included.length+config.excluded.length+
-      ['age','source','library','days','year','rating','status','chapters','language','readable'].filter(k=>config[k]).length;
+      ['age','source','library','days','year','rating','status','chapters','language','readable','verified'].filter(k=>config[k]).length;
     $('searchFilters').dataset.filters=n||'';
   }
   function accept(t,work=null){
@@ -83,6 +83,7 @@ const SearchPlus=(()=>{
     const age=ageOf(raw);
     if((!config.adult&&age==='adult')||(config.age&&config.age!==age))return false;
     if(config.source&&!work?.entries?.some(e=>e.s.name===config.source)&&!work?.editions?.some(e=>e.s.name===config.source))return false;
+    if(config.verified&&!SourceManager.hasReadProof(t)&&!window.GitHubCatalog?.entries(t).length)return false;
     if(config.readable&&!work?.editions?.some(e=>e.rows.length))return false;
     if(config.library){
       const saved=savedTitles.find(row=>titles(row).some(n=>titles(t).map(normalizeTitle).includes(normalizeTitle(n))));
@@ -165,7 +166,9 @@ const SearchPlus=(()=>{
       choice('Сортировка','order',[['relevance','По релевантности'],['popular','По популярности'],['rating','По рейтингу'],['votes','По числу оценок'],['new','По новизне'],['updated','По обновлению'],['chapters','По числу глав'],['title','По алфавиту'],['year','По году']]);
       choice('Обратный порядок','reverse',yesNo);
       choice('Источник','source',[['','Любой'],...SourceManager.enabled().map(s=>[s.name,s.name])]);
-      choice('Есть доступные главы','readable',yesNo);
+      choice('Есть оглавление','readable',yesNo);
+      choice('Проверено открытие страницы','verified',yesNo);
+      box.append(text('p','Если источник не указал год, рейтинг или число глав, произведение не попадает в выдачу с соответствующим фильтром. Для подтверждения чтения нужна проверка страницы на устройстве или в независимом каталоге.','note'));
       choice('Обновлено','days',[['','Когда угодно'],['7','За неделю'],['30','За месяц']]);
       choice('Моя полка','library',[['','Все'],['shelf','На полке'],['outside','Вне полки'],['Прочитано','Прочитано'],['Читаю','Читаю']]);
       choice('Показывать взрослые тайтлы в поиске','adult',yesNo);

@@ -60,10 +60,10 @@ const UnifiedChapters=(()=>{
       if(volumes.has(n)&&volumes.get(n)!==v)return [];
       volumes.set(n,v);
     }
-    const values=[...new Set(rows.map(c=>Math.floor(Number(numeric(c.n)))).filter(n=>n>=1&&Number.isFinite(n)))].sort((a,b)=>a-b);
-    const end=expected(t)||values.at(-1)||0;
+    const values=[...new Set(rows.map(c=>Number(numeric(c.n))).filter(n=>n>=1&&Number.isInteger(n)))].sort((a,b)=>a-b);
+    const end=expected(t);
     if(!end||end>10000||!values.length)return [];
-    const start=expected(t)?1:values[0],available=new Set(values);
+    const start=1,available=new Set(values);
     const gaps=[];
     for(let n=start;n<=end;n++)if(!available.has(n))gaps.push(n);
     return gaps;
@@ -84,6 +84,7 @@ const UnifiedChapters=(()=>{
     const origin=selected;
     if(!origin||!c?.variants?.length)return false;
     openInfo('Источник · '+c.label,box=>{
+      if(origin.lastChoice?.id===c.id)box.append(text('p',origin.lastChoice.reason,'note'));
       if(c.variants.length===1)box.append(text('p','Других переводов для этой главы пока нет.','note'));
       for(const variant of c.variants){
         const button=action(label(variant)+(variant.row.url?' · сайт':' · в читалке'),()=>{
@@ -162,6 +163,7 @@ const UnifiedChapters=(()=>{
     const recent=v=>rememberedRoute?.source===v.s.name&&Date.now()-rememberedRoute.at<14*86400000;
     candidates.sort((a,b)=>Number(explicit(b))-Number(explicit(a))||
       Number(pinned(b))-Number(pinned(a))||
+      (pinned(a)&&pinned(b)?window.SourceManager.sourcePriority(a.s)-window.SourceManager.sourcePriority(b.s):0)||
       Number((cooldown.get(a.s.name)||0)>Date.now())-Number((cooldown.get(b.s.name)||0)>Date.now())||
       Number(recent(b))-Number(recent(a)));
     let failure;
@@ -183,10 +185,14 @@ const UnifiedChapters=(()=>{
     function accept(result){
       if(!result||!active())return null;
       if(c.variants)pick(owner,c,result.variant);
+      owner.lastChoice={id:c.id,reason:result.variant.s.name+' · '+(
+        explicit(result.variant)?'выбран вручную':pinned(result.variant)?'в списке приоритетных источников':
+        recent(result.variant)?'недавно открывался для этого произведения':'изображение страницы проверено'
+      )};
       cooldown.delete(result.variant.s.name);
       if(!result.variant.row.local){
         persist(owner,result.variant);
-        window.SourceManager?.recordReadCheck(result.variant.s,variantLanguage(result.variant));
+        window.SourceManager?.recordReadCheck(result.variant.s,variantLanguage(result.variant),owner.t);
       }
       return result;
     }

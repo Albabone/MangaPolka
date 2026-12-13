@@ -52,7 +52,7 @@ test('missing numbers use verified series totals, excluding extras and adjacent 
   assert.equal(chapters.expected({ title: 'Tokyo Ghoul' }), 143);
   assert.equal(chapters.expected({ title: 'Токийский гуль:re' }), 179);
   assert.equal(chapters.expected({ title: 'Tokyo Ghoul: Jack' }), 0);
-  assert.deepEqual(values(chapters.missing([row('1','1'),row('3','3'),row('4','3.5')], {title:'Example'})), [2]);
+  assert.deepEqual(values(chapters.missing([row('1','1'),row('3','3'),row('4','3.5')], {title:'Example'})), []);
   assert.equal(chapters.missing([row('179','179')], {title:'Tokyo Ghoul:re'}).length, 178);
 });
 
@@ -99,7 +99,7 @@ test('discards an undecodable image, stays on the requested language, and rememb
 test('inferred gaps do not count numbered parts or renumbered volumes as missing',()=>{
   const {chapters}=boot();
   const t={title:'One Punch Man'};
-  assert.deepEqual(values(chapters.missing([row('1','1'),row('a','2.1'),row('b','2.2'),row('4','4')],t)),[3]);
+  assert.deepEqual(values(chapters.missing([row('1','1'),row('a','2.1'),row('b','2.2'),row('4','4')],t)),[]);
   assert.deepEqual(values(chapters.missing([row('1','1','1'),row('6','6','1'),row('a','1','2')],t)),[]);
 });
 
@@ -125,3 +125,13 @@ test('Android serves every script and stylesheet loaded by the app shell',()=>{
   }
   assert.equal(allowed.test('/login.js'),false);
 });
+for(const code of [403,404,429,500]){
+  test('HTTP '+code+' falls back to the same chapter in Russian',async()=>{
+    const {chapters}=boot();
+    const broken=edition('failed',[row('first','1.03')],async()=>{throw Error('HTTP '+code);});
+    const other=edition('other',[row('next','1.3'),row('right','1.03')]);
+    const [target]=chapters.merge([broken,other]);
+    const result=await chapters.resolve({s:broken.s,t:{title:'Test'}},target,1);
+    assert.equal(result.variant.row.id,'right');
+  });
+}

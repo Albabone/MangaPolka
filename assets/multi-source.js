@@ -51,7 +51,7 @@ const SourceManager=(()=>{
   }
   function saveSettings(){
     localStorage.setItem(key,JSON.stringify(config));lookupRows.clear();settingsRevision++;
-    window.personalChanged?.();window.LibraryPlus?.scheduleBackup();
+    window.personalChanged?.();window.LibraryPlus?.scheduleBackup();window.LibraryPlus?.syncWatches?.();
   }
   function rememberStatus(source,error,sourceResult=false){
     const prior=savedStatuses[source.name];
@@ -60,8 +60,23 @@ const SourceManager=(()=>{
     clearTimeout(cacheStatusTimer);
     cacheStatusTimer=setTimeout(()=>{try{localStorage.setItem(statusKey,JSON.stringify(savedStatuses));}catch{}},350);
   }
-  function recordReadCheck(source,lang){
+  const proofKey='mangaRecentReadProofsV1';
+  let proofs={};
+  try{proofs=JSON.parse(localStorage.getItem(proofKey))||{};}catch{}
+  function hasReadProof(t){
+    const row=proofs[catalogIdentity([t])];
+    return !!row&&row.at>Date.now()-14*86400000&&enabled().some(s=>s.name===row.source);
+  }
+  function recordReadCheck(source,lang,title){
     if(!all().includes(source))return;
+    if(title?.title){
+      const key=catalogIdentity([title]),now=Date.now();
+      if(!proofs[key]||proofs[key].source!==source.name||now-proofs[key].at>3600000){
+        const recent=Object.entries(proofs).filter(([id,p])=>id!==key&&p.at>now-14*86400000);
+        proofs=Object.fromEntries([...recent.slice(-199),[key,{source:source.name,at:now,language:lang}]]);
+        try{localStorage.setItem(proofKey,JSON.stringify(proofs));}catch{}
+      }
+    }
     const previous=savedStatuses[source.name];
     if(previous?.readLanguage===lang&&Date.now()-previous.readAt<3600000)return;
     savedStatuses[source.name]={...previous,readAt:Date.now(),readLanguage:lang};
@@ -317,7 +332,7 @@ const SourceManager=(()=>{
     }
     return row;
   }
-  function searchWorks(hits,query,metadata){
+  function searchWorks(hits,query,metadata,localRows=window.GitHubCatalog?.results(query)||[]){
     const groups=mergeHits(hits,query);
     if(metadata?.title&&!groups.some(work=>sameWork(work.t,metadata))&&!excludedTitle(metadata.title)){
       const known=workRecord(metadata);
@@ -327,7 +342,7 @@ const SourceManager=(()=>{
         coverSource:adapter,entries:[],metadata,exact:true});
     }
     const catalogSource={name:'Каталог GitHub · сведения',ref:'https://github.com/'};
-    for(const entry of window.GitHubCatalog?.results(query)||[]){
+    for(const entry of localRows){
       if(!groups.some(group=>sameWork(group.t,entry))&&!excludedTitle(entry.title)){
         groups.push({t:{...entry,discoveryHint:true,
           canonicalId:catalogIdentity([entry])},coverSource:catalogSource,entries:[],exact:false});
@@ -454,12 +469,45 @@ const SourceManager=(()=>{
     const first=new Map(),errors=new Map(cached?.errors),cards=new Map();
     let aliasResult=cached?.expanded,completed=0,timer=0,searchComplete=false;
     const filteredDocs=new Map(cached?.docs);
+    let localPage=window.GitHubCatalog?.page?.(query,null,40);
+    const localRows=localPage?.rows.slice()||window.GitHubCatalog?.results(query)||[];
+    let visible=40,remote=null,remoteSlots=[],remoteBusy=false;
+    const remoteIds=new Set(localRows.map(row=>row.id));
+    async function readRemote(){
+      if(remoteBusy||!remoteSlots.length||controller.signal.aborted)return;
+      remoteBusy=true;
+      const batch=remoteSlots.splice(0,2);
+      try{
+        const results=await Promise.allSettled(batch.map(i=>remote.read(i)));
+        if(token!==generation||controller.signal.aborted)return;
+        for(const result of results){
+          if(result.status!=='fulfilled')continue;
+          const find=DiscoveryIndex.build(result.value);
+          let cursor=null;
+          do{
+            const page=find.page(query,cursor,100);
+            for(const row of page.rows)if(!remoteIds.has(row.id)){remoteIds.add(row.id);localRows.push(row);}
+            cursor=page.next;
+          }while(cursor);
+        }
+      }finally{remoteBusy=false;if(token===generation)paint();}
+    }
+    const more=action('Ещё результаты',()=>{
+      if(token!==generation)return;
+      if(localPage?.next){
+        localPage=GitHubCatalog.page(query,localPage.next,40);
+        localRows.push(...localPage.rows);
+      }
+      if(remoteSlots.length)void readRemote();
+      visible+=40;
+      paint();
+    },'suiteButton');
     function paint(){
       if(token!==generation||screen!=='home')return;
-      const groups=searchWorks(hits.values(),query,aliasResult?.metadata);
+      const groups=searchWorks(hits.values(),query,aliasResult?.metadata,localRows);
       for(const work of groups){const cache=filteredDocs.get(work.canonicalId||work.t.canonicalId);if(cache){work.filterMeta=cache.filterMeta;work.editions=cache.editions;}}
       const filtered=groups.filter(work=>(!window.Experience||Experience.catalogFormat(work.t,work))&&(!window.SearchPlus||SearchPlus.accept(work.t,work)));
-      const shown=SearchPlus.sorted(filtered,query).slice(0,40);
+      const shown=SearchPlus.sorted(filtered,query).slice(0,visible);
       window.SearchPlus?.results(shown);
       const active=new Set();
       let previous=null;
@@ -490,11 +538,21 @@ const SourceManager=(()=>{
         previous=view.card;
       }
       for(const [key,view] of cards)if(!active.has(key)){view.card.remove();cards.delete(key);}
-      if(shown.length)revealTitlePanel();
+      if(filtered.length>visible||localPage?.next||remoteSlots.length)results.append(more);else more.remove();
+      if(shown.length||localPage?.next||remoteSlots.length)revealTitlePanel();
+      more.disabled=remoteBusy;
+      if(shown.length)results.querySelector('.noSearchResults')?.remove();
+      if(searchComplete&&shown.length)count.textContent=shown.length+' тайтл(ов) · '+(list.length-errors.size)+' из '+list.length+' источников ответили';
       return shown.length;
     }
     function repaint(){if(!timer)timer=setTimeout(()=>{timer=0;paint();},cards.size?100:0);}
     paint();
+    if(query.length>=2&&window.GitHubCatalog?.repo()&&GitHubCatalog.browseSegments){
+      GitHubCatalog.browseSegments(GitHubCatalog.repo(),controller.signal).then(manifest=>{
+        if(token!==generation||controller.signal.aborted)return;
+        remote=manifest;remoteSlots=remote.candidates(query);return readRemote();
+      }).catch(()=>{});
+    }
     const main=cached?Promise.resolve():limited(list,async s=>{
       if(controller.signal.aborted)return;
       try{
@@ -523,7 +581,7 @@ const SourceManager=(()=>{
     clearTimeout(timer);
     if(window.SearchPlus?.hasFilters()){
       count.textContent='Сверяем фильтры…';
-      const items=searchWorks(hits.values(),query,aliasResult?.metadata);
+      const items=searchWorks(hits.values(),query,aliasResult?.metadata,localRows);
       for(const work of items)Object.assign(work,filteredDocs.get(work.canonicalId||work.t.canonicalId));
       await SearchPlus.enrich(items,controller.signal);
       if(token!==generation||screen!=='home')return;
@@ -541,7 +599,7 @@ const SourceManager=(()=>{
     if(!total){
       revealTitlePanel();
       const fix=window.SearchPlus?.correction(query);if(fix)results.append(fix);
-      results.append(text('p',errors.size?'Часть источников сейчас недоступна. Попробуйте другое название или проверьте подключения.':'Попробуйте русское, английское или оригинальное название.','note'));
+      results.append(text('p',errors.size?'Часть источников сейчас недоступна. Попробуйте другое название или проверьте подключения.':'Попробуйте русское, английское или оригинальное название.','note noSearchResults'));
     }
     if(errors.size){
       const summary=text('details','','sourceErrors');
@@ -857,6 +915,13 @@ const SourceManager=(()=>{
   $('readerSource').onclick=()=>switchPicker(selected?.rows[currentIndex]);
   addEventListener('online',()=>{if(screen==='sourceSettings')void checks(false);});
   setInterval(()=>{if(screen==='home'&&!$('welcome').hidden&&!document.hidden)void checks(false);},30*60000);
-  return {cancelSearch,enabled,explicitSource:s=>config.priority.includes(s.name),sourcePriority,sameWork,workMatcher,catalogIdentity,search,language,labelLang,recordReadCheck,detail,switchPicker,matchChapter,mergeHits,identity,chapterCredit,showSettings,showSourcePicker,synopsis,resumeSpot,recent,openWork,editions:optionsFor,knownLanguage:s=>defaultLanguage[s.name],findTitleEditions,recoverChapter,findChapterAlternatives,loadEdition:sourceOptions};
+  function diagnosticLines(){
+    return all().map(source=>{
+      const status=savedStatuses[source.name];
+      const result=status?.at?(status.ok?'поиск ответил':(String(status.message).match(/HTTP [0-9]{3}/)?.[0]||'ошибка подключения')):'ещё не проверен';
+      return 'Устройство · '+source.name+' · '+result+(status?.readAt?' · открытие главы '+new Date(status.readAt).toLocaleDateString('ru'):'');
+    });
+  }
+  return {hasReadProof,diagnosticLines,cancelSearch,enabled,explicitSource:s=>config.priority.includes(s.name),sourcePriority,sameWork,workMatcher,catalogIdentity,search,language,labelLang,recordReadCheck,detail,switchPicker,matchChapter,mergeHits,identity,chapterCredit,showSettings,showSourcePicker,synopsis,resumeSpot,recent,openWork,editions:optionsFor,knownLanguage:s=>defaultLanguage[s.name],findTitleEditions,recoverChapter,findChapterAlternatives,loadEdition:sourceOptions};
 })();
 window.SourceManager=SourceManager;
