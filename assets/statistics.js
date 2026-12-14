@@ -16,15 +16,15 @@ const ReadingStats=(()=>{
   }
   let dirty=false,lastFlush=0;
   function persist(){
-    if(!dirty)return;
+    if(!dirty)return true;
     try{
       const payload=JSON.stringify(data);
       if(window.App?.writeReadingStats){
         if(!App.writeReadingStats(payload))throw Error('Storage write failed');
       }else localStorage.setItem(storageKey,payload);
-      dirty=false;lastFlush=Date.now();window.LibraryPlus?.scheduleBackup();
+      dirty=false;lastFlush=Date.now();window.LibraryPlus?.scheduleBackup();return true;
     }
-    catch{if(screen==='stats')$('statsMessage').textContent='Хранилище заполнено. Экспортируйте статистику.';}
+    catch{if(screen==='stats')$('statsMessage').textContent='Хранилище заполнено. Экспортируйте статистику.';return false;}
   }
   const stamp=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
   const today=()=>stamp(new Date());
@@ -41,6 +41,24 @@ const ReadingStats=(()=>{
     const adapter=typeof sources!=='undefined'?sources.find(s=>s.name===source):null;
     const part=adapter&&window.SourceManager?.identity(t,c,adapter)||chapterKey(c);
     return row+'\u001f'+(numberKey(c.n)?part:source+':'+part);
+  }
+  // Scope the index to one pass. A later import or chapter can change aliases.
+  function seriesResolver(){
+    const aliases=new Map();
+    for(const entry of library){
+      const names=entry.snap?titles(entry.snap).map(titleKey):[];
+      for(const name of [entry.key,...names])if(!aliases.has(name))aliases.set(name,{key:entry.key,index:aliases.size});
+    }
+    return t=>{
+      if(t.workKey)return t.workKey;
+      const keys=titles(t).map(titleKey);
+      let best;
+      for(const name of keys){
+        const hit=aliases.get(name);
+        if(hit&&(!best||hit.index<best.index))best=hit;
+      }
+      return best?.key||titleKey(t.title);
+    };
   }
   function resolveSeriesKey(t){
     if(t.workKey)return t.workKey;
@@ -361,10 +379,10 @@ const ReadingStats=(()=>{
     box.append(activity);
     return pendingStats();
   }
-  function allStatuses(){
+  function allStatuses(resolve=seriesResolver()){
     const statuses={...data.statuses};
     for(const title of savedTitles){
-      statuses[resolveSeriesKey(title)]={title:title.title,shelf:title.shelf||'Читаю',at:title.updatedAt||0};
+      statuses[resolve(title)]={title:title.title,shelf:title.shelf||'Читаю',at:title.updatedAt||0};
     }
     return statuses;
   }
@@ -428,21 +446,30 @@ const ReadingStats=(()=>{
   function merge(raw){
     let cleaned;
     try{cleaned=inspect(raw);}catch(e){if($('statsMessage'))$('statsMessage').textContent=e.message;return false;}
+    const previous=data,wasDirty=dirty;
+    const candidate=JSON.parse(JSON.stringify(data));
     for(const [key,row] of Object.entries(cleaned.records)){
-      const current=data.records[key];
-      if(!current){data.records[key]=row;continue;}
+      const current=candidate.records[key];
+      if(!current){candidate.records[key]=row;continue;}
       if(current.date==null||(row.date&&row.date<current.date)){current.date=row.date;current.method=row.method;}
       if(row.method==='auto'&&current.method==='manual')current.method='auto';
       current.at=Math.max(current.at||0,row.at||0);
       for(const [d,n] of Object.entries(row.repeats))current.repeats[d]=Math.max(n,current.repeats[d]||0);
     }
     for(const [day,bucket] of Object.entries(cleaned.time)){
-      const current=data.time[day]||(data.time[day]={});
+      const current=candidate.time[day]||(candidate.time[day]={});
       for(const [d,n] of Object.entries(bucket))current[d]=Math.max(n,current[d]||0);
     }
-    for(const [key,row] of Object.entries(cleaned.ratings))if(row.at>(data.ratings[key]?.at||0))data.ratings[key]=row;
-    for(const [key,row] of Object.entries(cleaned.statuses))if(!data.statuses[key]||row.at>data.statuses[key].at)data.statuses[key]=row;
-    dirty=true;persist();window.personalChanged?.();
+    for(const [key,row] of Object.entries(cleaned.ratings))if(row.at>(candidate.ratings[key]?.at||0))candidate.ratings[key]=row;
+    for(const [key,row] of Object.entries(cleaned.statuses))if(!candidate.statuses[key]||row.at>candidate.statuses[key].at)candidate.statuses[key]=row;
+    data=candidate;
+    dirty=true;
+    if(!persist()){
+      data=previous;dirty=wasDirty;
+      if($('statsMessage'))$('statsMessage').textContent='Не удалось сохранить статистику. Освободите место и повторите импорт.';
+      return false;
+    }
+    window.personalChanged?.();
     if(screen==='stats'){render();$('statsMessage').textContent='Статистика объединена с данными на этом устройстве.';}
     return true;
   }
@@ -458,5 +485,5 @@ const ReadingStats=(()=>{
   window.ReadingStatsKey=resolveSeriesKey;
   window.decorateChapterRows=decorate;
   window.observeReading=observe;
-  return {changed,render,profileOverview,pendingStats,entriesByTitle,rating,rate,resolveSeriesKey,markDone,isRead,merge,validate,snapshot:()=>({...data,statuses:allStatuses()}),dateStats,seriesDays,stamp,setStatus,statuses:allStatuses,ratings:()=>data.ratings};
+  return {seriesResolver,changed,render,profileOverview,pendingStats,entriesByTitle,rating,rate,resolveSeriesKey,markDone,isRead,merge,validate,snapshot:()=>({...data,statuses:allStatuses()}),dateStats,seriesDays,stamp,setStatus,statuses:allStatuses,ratings:()=>data.ratings};
 })();

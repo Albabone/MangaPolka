@@ -5,7 +5,7 @@ import android.app.job.*;
 import android.content.*;
 import java.io.*;
 import java.net.*;
-import java.math.BigDecimal;
+import java.util.LinkedHashSet;
 import java.util.concurrent.*;
 import org.json.*;
 
@@ -38,13 +38,14 @@ public final class ChapterWatchJob extends JobService {
                     .setPeriodic(interval).setRequiredNetworkType(network).setPersisted(true).build());
         }catch(JSONException ignored){}
     }
-    private JSONObject latest(String work) throws Exception{
-        URL url=new URL("https://api.mangadex.org/manga/"+work+"/feed?translatedLanguage%5B%5D=ru&order%5Bchapter%5D=desc&limit=5");
+    private static final class RateLimit extends IOException {}
+    private JSONArray latest(String work) throws IOException,JSONException{
+        URL url=new URL("https://api.mangadex.org/manga/"+work+"/feed?translatedLanguage%5B%5D=ru&order%5BpublishAt%5D=desc&limit=20");
         HttpURLConnection conn=(HttpURLConnection)url.openConnection();
         conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(6000);conn.setReadTimeout(6000);
         conn.setRequestProperty("User-Agent","MangaPolka/2.3");
         try{
-            if(conn.getResponseCode()==429)throw new InterruptedIOException("Rate limit");
+            if(conn.getResponseCode()==429)throw new RateLimit();
             if(conn.getResponseCode()!=200)return null;
             try(InputStream in=conn.getInputStream();ByteArrayOutputStream body=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int read;
@@ -53,14 +54,15 @@ public final class ChapterWatchJob extends JobService {
                     body.write(buf,0,read);
                 }
                 JSONArray rows=new JSONObject(body.toString("UTF-8")).getJSONArray("data");
+                JSONArray valid=new JSONArray();
                 for(int i=0;i<rows.length();i++){
                     JSONObject r=rows.getJSONObject(i),a=r.getJSONObject("attributes");
                     if("ru".equals(a.optString("translatedLanguage"))&&a.optString("chapter").matches("[0-9]{1,6}(\\.[0-9]{1,6})?")
-                       &&a.optInt("pages")>0&&a.isNull("externalUrl")&&r.optString("id").matches(UUID))return r;
+                       &&a.optInt("pages")>0&&a.isNull("externalUrl")&&r.optString("id").matches(UUID))valid.put(r);
                 }
+                return valid;
             }
         }finally{conn.disconnect();}
-        return null;
     }
     private void check(JobParameters args){
         SharedPreferences p=prefs(this);
@@ -77,14 +79,17 @@ public final class ChapterWatchJob extends JobService {
                 int pos=(start+i)%list.length();
                 JSONObject work=list.getJSONObject(pos);
                 String id=work.getString("id");
-                JSONObject row=latest(id);
-                if(!settings.equals(p.getString("items","[]"))||Thread.currentThread().isInterrupted())break;
-                if(row!=null){
-                    String n=row.getJSONObject("attributes").getString("chapter"),old=p.getString(id,"");
-                    if(old.isEmpty()||new BigDecimal(n).compareTo(new BigDecimal(old))>0){
-                        if(!old.isEmpty())notifyChapter(work,n,row.getString("id"));
-                        p.edit().putString(id,n).apply();
-                    }
+                try{
+                    JSONArray rows=latest(id);
+                    if(!settings.equals(p.getString("items","[]"))||Thread.currentThread().isInterrupted())break;
+                    if(rows!=null)process(p,work,id,rows);
+                }catch(RateLimit pause){
+                    // Pause all requests to this provider, rotate fairly on the next run.
+                    p.edit().putInt("offset",(pos+1)%list.length()).apply();
+                    break;
+                }catch(IOException|JSONException|SecurityException unavailable){
+                    // One failed title must not starve the rest of the shelf.
+                    p.edit().putLong("lastFailure",System.currentTimeMillis()).apply();
                 }
                 p.edit().putInt("offset",(pos+1)%list.length()).apply();
                 if(i+1<list.length())Thread.sleep(450);
@@ -92,6 +97,28 @@ public final class ChapterWatchJob extends JobService {
         }catch(InterruptedException stopped){Thread.currentThread().interrupt();}
         catch(Exception ignored){}
         if(!Thread.currentThread().isInterrupted())jobFinished(args,false);
+    }
+    private void process(SharedPreferences prefs,JSONObject work,String id,JSONArray rows)throws JSONException{
+        String key="seen.v2."+id;
+        boolean initial=!prefs.contains(key);
+        JSONArray previous=new JSONArray(prefs.getString(key,"[]"));
+        LinkedHashSet<String> seen=new LinkedHashSet<>();
+        for(int i=0;i<previous.length();i++)seen.add(previous.getString(i));
+        JSONObject newest=null;
+        // First successful fetch after migration establishes a silent baseline.
+        for(int i=rows.length()-1;i>=0;i--){
+            JSONObject row=rows.getJSONObject(i),a=row.getJSONObject("attributes");
+            String event=ChapterEvent.key(a.optString("volume",""),a.getString("chapter"));
+            if(seen.add(event)&&!initial)newest=row;
+        }
+        while(seen.size()>256)seen.remove(seen.iterator().next());
+        if(newest!=null){
+            JSONObject a=newest.getJSONObject("attributes");
+            String volume=a.optString("volume","");
+            String label=(volume.isEmpty()?"":"Том "+volume+" · ")+a.getString("chapter");
+            notifyChapter(work,label,newest.getString("id"));
+        }
+        prefs.edit().putString(key,new JSONArray(seen).toString()).apply();
     }
     private void notifyChapter(JSONObject work,String number,String chapter)throws JSONException{
         NotificationManager nm=getSystemService(NotificationManager.class);

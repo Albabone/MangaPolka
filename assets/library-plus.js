@@ -235,11 +235,16 @@ const LibraryPlus=(()=>{
     if(key===configKey)return strings(value.categories);
     return true;
   }
-  function writeImport(entries){
+  function writeImport(entries,stats){
     const previous=new Map();
     try{
       for(const [key,value] of entries){
         previous.set(key,localStorage.getItem(key));localStorage.setItem(key,value);
+        if(localStorage.getItem(key)!==value)throw Error('Storage write failed');
+      }
+      // Commit the atomic stats file last. Keep the local undo log until then.
+      if(stats&&!ReadingStats.merge(stats)){
+        throw Error('stats');
       }
     }catch(error){
       for(const [key,value] of [...previous].reverse()){
@@ -288,7 +293,19 @@ const LibraryPlus=(()=>{
       const imported=pack.settings?.[key];
       if(!safeSetting(key,imported))continue;
       if(key!==configKey){
-        if(localStorage.getItem(key)===null)entries.push([key,imported]);
+        const local=localStorage.getItem(key);
+        if(local===null)entries.push([key,imported]);
+        else if(key==='mangaReaderSettingsV1'){
+          const prefs=JSON.parse(local), incoming=JSON.parse(imported);
+          const routes=new Map(Object.entries(prefs.bookmarks||{}));
+          for(const [route,pages] of Object.entries(incoming.bookmarks||{})){
+            if(!Array.isArray(pages))continue;
+            const here=routes.get(route);
+            const joined=[...(Array.isArray(here)?here:[]),...pages.filter(n=>Number.isSafeInteger(n)&&n>0)];
+            if(joined.length)routes.set(route,[...new Set(joined)].sort((a,b)=>a-b));
+          }
+          entries.push([key,JSON.stringify({...prefs,bookmarks:Object.fromEntries(routes)})]);
+        }
         continue;
       }
       const old=JSON.parse(imported);
@@ -302,9 +319,12 @@ const LibraryPlus=(()=>{
     entries.push([configKey,JSON.stringify(nextConfig)],['savedTitles',JSON.stringify(nextSaved)],
       ['readingHistory',JSON.stringify(nextHistory)],['viewedTitles',JSON.stringify(nextViewed)]);
     if(!mark&&nextMark)entries.push(['bookmark',JSON.stringify(nextMark)]);
-    try{writeImport(entries);}catch{return 'Недостаточно места для импорта. Текущая библиотека сохранена.';}
+    try{writeImport(entries,stats);}catch(error){
+      if(error.message==='stats')return 'Не удалось сохранить статистику. Освободите место и повторите импорт копии.';
+      return 'Недостаточно места для импорта. Текущая библиотека сохранена.';}
     savedTitles=nextSaved;library=nextHistory;viewed=nextViewed;mark=nextMark;config=nextConfig;
-    if(stats)ReadingStats.merge(stats);
+
+    window.ReaderPlus?.reloadBookmarks();
     flushBackup();window.personalChanged?.();
     if(screen==='saved')renderSaved();
     return 'Данные объединены. Импортированные настройки применятся после перезапуска.';
@@ -433,20 +453,21 @@ const LibraryPlus=(()=>{
         if(!numbered.length)continue;
         const top=Math.max(...numbered.map(c=>Number(c.n))),prior=watched[key];
         if(Number.isFinite(prior)&&top>prior){
-          let added=0;
+          let added=0,otherSource=false;
           for(const row of numbered.filter(c=>Number(c.n)>prior)){
-            const id=key+'|'+row.n;
-            if(updateFeed.some(entry=>entry.uid===id))continue;
+            const id=key+'|'+(row.v||'')+'|'+row.n;
+            if(updateFeed.some(entry=>entry.uid===id||(entry.uid===key+'|'+row.n&&String(entry.v||'')===String(row.v||''))))continue;
             const via=row.variants?.[0];if(!via)continue;
             const date=Date.parse(via.row.updated||'')||Date.now();
             updateFeed.push({uid:id,key,s:via.s.name,id:via.t.id,c:via.row.url||via.row.id,n:row.n,v:row.v,
               date,title:item.title,names:item.names,cover:item.cover,seriesKey:key,label:row.label,web:!!via.row.url||!!via.s.siteReader});
+            if(!row.variants.some(v=>v.s.name==='MangaDex'))otherSource=true;
             added++;
           }
           if(added){
             const name=item.title+' · '+added+' нов.';
             messages.push(name);
-            if((!config.notifyOnly||config.watchedTitles.includes(key))&&![...nativeWatches.values()].some(w=>normalizeTitle(w.title)===key))notify.push(name);
+            if((!config.notifyOnly||config.watchedTitles.includes(key))&&(otherSource||![...nativeWatches.values()].some(w=>normalizeTitle(w.title)===key)))notify.push(name);
           }
         }
         watched[key]=Math.max(prior||0,top);

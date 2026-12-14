@@ -198,6 +198,34 @@ const origin = 'http://127.0.0.1:8769';
     const availableAfterDisable=await page.evaluate(()=>Catalog.availability({id:929294,title:'Каталог для проверки кеша'}));
     assert.deepEqual(availableAfterDisable,[]);
     assert.deepEqual(errors,[]);
+    const recovery=await page.evaluate(()=>{
+      const sample=JSON.parse(window.outgoing);
+      delete sample.crc32;
+      const key='mangaReaderSettingsV1';
+      localStorage.setItem(key,JSON.stringify({zoom:120,bookmarks:{a:[1]}}));
+      sample.settings[key]=JSON.stringify({zoom:80,bookmarks:{a:[1,3],b:[2]}});
+      sample.stats.time['2025-01-01']={test:300};
+      const before=localStorage.getItem('savedTitles');
+      sample.saved.push({title:'Контроль отката',shelf:'Читаю'});
+      App.writeReadingStats=()=>false;
+      const failed=LibraryPlus.recover(JSON.stringify(sample));
+      delete App.writeReadingStats;
+      const atomic=before===localStorage.getItem('savedTitles')&&!ReadingStats.snapshot().time['2025-01-01'];
+      LibraryPlus.recover(JSON.stringify(sample));
+      LibraryPlus.recover(JSON.stringify(sample));
+      const set=Storage.prototype.setItem;
+      const old=localStorage.getItem('bookmark');
+      Storage.prototype.setItem=function(k,v){
+        if(k==='readingHistory')throw new DOMException('quota','QuotaExceededError');
+        return set.call(this,k,v);
+      };
+      try{remember({...sample.history[0].snap,title:'Проверка квоты',seriesKey:'quota'});}
+      finally{Storage.prototype.setItem=set;}
+      return {failed,atomic,settings:JSON.parse(localStorage[key]),intact:old===localStorage.getItem('bookmark')};
+    });
+    assert.match(recovery.failed,/статистик/i);
+    assert(recovery.atomic&&recovery.intact);
+    assert.deepEqual(recovery.settings,{zoom:120,bookmarks:{a:[1,3],b:[2]}});
     console.log('Offline and archive resume, manual stats, RTL, settings preview, atomic import rollback, annual card, Fairy Tail, incremental chapters and cache limits.');
   } finally { await browser.close(); }
 })().catch(err=>{ console.error(err); process.exitCode = 1; });

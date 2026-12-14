@@ -29,6 +29,10 @@ jobs:
           node --test tests/core.cjs tests/github.cjs tests/scale.cjs tests/asset-policy.cjs
           node tests/browser.cjs
           node tests/redesign.cjs
+          node tests/graphite.cjs
+          node tests/search-pages.cjs
+          javac --release 8 -d "$RUNNER_TEMP/checks" src/ru/shelf/reader/ChapterEvent.java tests/ChapterEventCheck.java
+          java -cp "$RUNNER_TEMP/checks" ru.shelf.reader.ChapterEventCheck
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -48,7 +52,7 @@ jobs:
           MANGASHELF_KEY_PASSWORD: disposable-test-key
           APK_OUTPUT: ${{ runner.temp }}/previous-test.apk
         run: |
-          git fetch --depth=1 origin 1e432c3d37b1caba4521be22d1464263435b4eb6
+          git fetch --depth=1 origin ec6e69c2e7d375312346f2cc8c74570f139e954d
           git worktree add --detach "$RUNNER_TEMP/previous-src" FETCH_HEAD
           bash "$RUNNER_TEMP/previous-src/build.sh"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -129,7 +133,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Install over 2.1.4 and check Android WebView and legacy backup
+      - name: Install over 2.3.0 and check Android WebView and legacy backup
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

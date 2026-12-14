@@ -36,9 +36,8 @@ const Personal=(()=>{
     return null;
   }
   function signals(){
-    const result=new Map(),progress=chaptersByTitle();
-    function add(t,weight){
-      const k=ReadingStats.resolveSeriesKey(t);
+    const result=new Map(),progress=chaptersByTitle(),resolve=ReadingStats.seriesResolver();
+    function add(t,weight,k=resolve(t)){
       if(!k||!weight)return;
       const previous=result.get(k);
       result.set(k,{t:{...previous?.t,...t},weight:(previous?.weight||0)+weight});
@@ -52,9 +51,9 @@ const Personal=(()=>{
       if(options.resetAt&&row.at<=options.resetAt)continue;
       add({title:row.title},Math.min(6,Math.log2(1+row.count)));
     }
-    for(const t of Object.values(ReadingStats.statuses())){
+    for(const [key,t] of Object.entries(ReadingStats.statuses(resolve))){
       if(options.resetAt&&Math.max(t.updatedAt||0,changedAt.get(t.title)||0,t.addedAt||0)<options.resetAt)continue;
-      add(t,t.shelf==='Дроп'?-12:t.shelf==='Прочитано'?6:t.shelf==='Читаю'?4:2);
+      add(t,t.shelf==='Дроп'?-12:t.shelf==='Прочитано'?6:t.shelf==='Читаю'?4:2,key);
     }
     for(const row of Object.values(ReadingStats.ratings())){
       if(row.at<options.resetAt)continue;

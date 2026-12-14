@@ -468,11 +468,39 @@ const SourceManager=(()=>{
       results.append(action('Настроить источники',showSettings,'suiteButton'));return;}
     const first=new Map(),errors=new Map(cached?.errors),cards=new Map();
     let aliasResult=cached?.expanded,completed=0,timer=0,searchComplete=false;
-    const filteredDocs=new Map(cached?.docs);
+    const filteredDocs=new Map();
     let localPage=window.GitHubCatalog?.page?.(query,null,40);
     const localRows=localPage?.rows.slice()||window.GitHubCatalog?.results(query)||[];
     let visible=40,remote=null,remoteSlots=[],remoteBusy=false;
     const remoteIds=new Set(localRows.map(row=>row.id));
+    const failedPages=new Set();
+    let dexOffset=cached?.dexOffset||0,dexBusy=false,filterBusy=false,manifestFailed=false;
+    const dex=list.find(s=>s.name==='MangaDex');
+    const docKey=w=>JSON.stringify([w.canonicalId||w.t.canonicalId,w.entries.map(e=>editionId(e.s,e.t)).sort()]);
+    const groupsNow=()=>searchWorks(hits.values(),query,aliasResult?.metadata,localRows);
+    const unchecked=groups=>window.SearchPlus?.hasFilters()?groups.filter(w=>!filteredDocs.has(docKey(w))):[];
+    async function checkBatch(){
+      if(filterBusy||!window.SearchPlus?.hasFilters())return;
+      filterBusy=true;
+      try{
+        const batch=unchecked(groupsNow()).slice(0,40);
+        await SearchPlus.enrich(batch,controller.signal);
+        if(token!==generation||controller.signal.aborted)return;
+        for(const work of batch)filteredDocs.set(docKey(work),{filterMeta:work.filterMeta,editions:work.editions});
+      }finally{filterBusy=false;}
+    }
+    const retry=action('Поиск неполный · повторить загрузку каталога',()=>{
+      if(manifestFailed){manifestFailed=false;void directory();}
+      if(failedPages.size){remoteSlots.unshift(...failedPages);failedPages.clear();void readRemote();}
+      retry.remove();
+    },'suiteButton');
+    async function directory(){
+      try{
+        const manifest=await GitHubCatalog.browseSegments(GitHubCatalog.repo(),controller.signal);
+        if(token!==generation||controller.signal.aborted)return;
+        remote=manifest;remoteSlots=remote.candidates(query);await readRemote();
+      }catch{if(token===generation&&!controller.signal.aborted){manifestFailed=true;paint();}}
+    }
     async function readRemote(){
       if(remoteBusy||!remoteSlots.length||controller.signal.aborted)return;
       remoteBusy=true;
@@ -480,8 +508,8 @@ const SourceManager=(()=>{
       try{
         const results=await Promise.allSettled(batch.map(i=>remote.read(i)));
         if(token!==generation||controller.signal.aborted)return;
-        for(const result of results){
-          if(result.status!=='fulfilled')continue;
+        for(const [index,result] of results.entries()){
+          if(result.status!=='fulfilled'){failedPages.add(batch[index]);continue;}
           const find=DiscoveryIndex.build(result.value);
           let cursor=null;
           do{
@@ -492,20 +520,38 @@ const SourceManager=(()=>{
         }
       }finally{remoteBusy=false;if(token===generation)paint();}
     }
-    const more=action('Ещё результаты',()=>{
+    const more=action('Ещё результаты',async()=>{
+      if(filterBusy||remoteBusy||dexBusy)return;
+      more.disabled=true;
+      if(unchecked(groupsNow()).length){
+        await checkBatch();visible+=40;paint();return;
+      }
       if(token!==generation)return;
       if(localPage?.next){
         localPage=GitHubCatalog.page(query,localPage.next,40);
         localRows.push(...localPage.rows);
       }
-      if(remoteSlots.length)void readRemote();
+      if(remoteSlots.length)await readRemote();
+      if(dexOffset&&dex&&token===generation){
+        dexBusy=true;
+        try{
+          const rows=await deadline(dex.search(query,controller.signal,dexOffset),16000);
+          if(token!==generation||controller.signal.aborted)return;
+          addHits(rows.map(t=>({t,s:dex})));
+          dexOffset=rows.nextOffset||0;
+          errors.delete(dex);
+        }catch(error){errors.set(dex,error);count.textContent='Не удалось загрузить страницу MangaDex. Повторите попытку.';}
+        finally{dexBusy=false;}
+      }
+      if(token!==generation||controller.signal.aborted)return;
+      await checkBatch();
       visible+=40;
       paint();
     },'suiteButton');
     function paint(){
       if(token!==generation||screen!=='home')return;
       const groups=searchWorks(hits.values(),query,aliasResult?.metadata,localRows);
-      for(const work of groups){const cache=filteredDocs.get(work.canonicalId||work.t.canonicalId);if(cache){work.filterMeta=cache.filterMeta;work.editions=cache.editions;}}
+      for(const work of groups){const cache=filteredDocs.get(docKey(work));if(cache){work.filterMeta=cache.filterMeta;work.editions=cache.editions;}}
       const filtered=groups.filter(work=>(!window.Experience||Experience.catalogFormat(work.t,work))&&(!window.SearchPlus||SearchPlus.accept(work.t,work)));
       const shown=SearchPlus.sorted(filtered,query).slice(0,visible);
       window.SearchPlus?.results(shown);
@@ -538,9 +584,15 @@ const SourceManager=(()=>{
         previous=view.card;
       }
       for(const [key,view] of cards)if(!active.has(key)){view.card.remove();cards.delete(key);}
-      if(filtered.length>visible||localPage?.next||remoteSlots.length)results.append(more);else more.remove();
-      if(shown.length||localPage?.next||remoteSlots.length)revealTitlePanel();
-      more.disabled=remoteBusy;
+      const pending=unchecked(groups).length;
+      const incomplete=manifestFailed||failedPages.size;
+      const canPage=filtered.length>visible||localPage?.next||remoteSlots.length||dexOffset||pending;
+      if(canPage)results.append(more);else more.remove();
+      if(incomplete)results.append(retry);else retry.remove();
+      if(shown.length||canPage||incomplete)revealTitlePanel();
+      more.disabled=remoteBusy||filterBusy||dexBusy||!searchComplete;
+      more.textContent=pending?'Проверить ещё · осталось '+pending:'Ещё результаты';
+      if(searchComplete&&!shown.length&&(pending||incomplete))count.textContent='Проверены не все результаты';
       if(shown.length)results.querySelector('.noSearchResults')?.remove();
       if(searchComplete&&shown.length)count.textContent=shown.length+' тайтл(ов) · '+(list.length-errors.size)+' из '+list.length+' источников ответили';
       return shown.length;
@@ -548,15 +600,13 @@ const SourceManager=(()=>{
     function repaint(){if(!timer)timer=setTimeout(()=>{timer=0;paint();},cards.size?100:0);}
     paint();
     if(query.length>=2&&window.GitHubCatalog?.repo()&&GitHubCatalog.browseSegments){
-      GitHubCatalog.browseSegments(GitHubCatalog.repo(),controller.signal).then(manifest=>{
-        if(token!==generation||controller.signal.aborted)return;
-        remote=manifest;remoteSlots=remote.candidates(query);return readRemote();
-      }).catch(()=>{});
+      void directory();
     }
     const main=cached?Promise.resolve():limited(list,async s=>{
       if(controller.signal.aborted)return;
       try{
         const rows=await deadline(lookup(s,query,controller.signal),16000);
+        if(s===dex)dexOffset=rows.nextOffset||0;
         first.set(s,rows);
         addHits(rows.map(t=>({t,s})));
         rememberStatus(s,null,true);
@@ -581,22 +631,20 @@ const SourceManager=(()=>{
     clearTimeout(timer);
     if(window.SearchPlus?.hasFilters()){
       count.textContent='Сверяем фильтры…';
-      const items=searchWorks(hits.values(),query,aliasResult?.metadata,localRows);
-      for(const work of items)Object.assign(work,filteredDocs.get(work.canonicalId||work.t.canonicalId));
-      await SearchPlus.enrich(items,controller.signal);
+      await checkBatch();
       if(token!==generation||screen!=='home')return;
-      for(const work of items)filteredDocs.set(work.canonicalId||work.t.canonicalId,{filterMeta:work.filterMeta,editions:work.editions});
     }
     searchComplete=true;
-    if(hits.size){
+    if(hits.size&&hits.size<=160&&!errors.size){
       settledSearches.delete(cacheKey);
-      settledSearches.set(cacheKey,{at:cached?.at||Date.now(),docs:filteredDocs,errors,expanded,hits:[...hits.values()].slice(0,160)});
+      settledSearches.set(cacheKey,{at:cached?.at||Date.now(),errors,expanded,dexOffset,hits:[...hits.values()]});
       if(settledSearches.size>12)settledSearches.delete(settledSearches.keys().next().value);
     }
     const total=paint();
     count.classList.remove('searching');
     count.textContent=total?total+' тайтл(ов) · '+(list.length-errors.size)+' из '+list.length+' источников ответили':'Совпадений нет';
-    if(!total){
+    if(!total&&(more.isConnected||retry.isConnected))count.textContent='Проверены не все результаты';
+    else if(!total){
       revealTitlePanel();
       const fix=window.SearchPlus?.correction(query);if(fix)results.append(fix);
       results.append(text('p',errors.size?'Часть источников сейчас недоступна. Попробуйте другое название или проверьте подключения.':'Попробуйте русское, английское или оригинальное название.','note noSearchResults'));

@@ -474,7 +474,30 @@ function remember(snap){
   if(entry.snap.v==null&&entry.snap.c===snap.c&&entry.snap.s===snap.s)entry.chapters=entry.chapters.map(k=>k==='|'+(snap.n||snap.c)?chapterKey:k);
   if(!entry.chapters.includes(chapterKey))entry.chapters.push(chapterKey);
   entry.snap=snap;entry.time=Date.now();
-  localStorage.setItem('readingHistory',JSON.stringify(library));
+  try{
+    const previous=localStorage.getItem('bookmark');
+    localStorage.setItem('bookmark',JSON.stringify(snap));
+    try{localStorage.setItem('readingHistory',JSON.stringify(library));}
+    catch(error){
+      if(previous===null)localStorage.removeItem('bookmark');
+      else localStorage.setItem('bookmark',previous);
+      throw error;
+    }
+    document.getElementById('progressStorageWarning')?.remove();
+    return true;
+  }catch{
+    if(!document.getElementById('progressStorageWarning')){
+      const notice=document.createElement('button');
+      notice.id='progressStorageWarning';
+      notice.style.cssText='position:fixed;inset:auto 12px 12vh;z-index:9999;padding:12px;border-radius:12px;background:#202026;color:#f5f5f5';
+      notice.textContent='Не хватает места для истории. Сохраните копию или освободите место и нажмите для повтора.';
+      notice.onclick=()=>{if(mark&&remember(mark))window.LibraryPlus?.scheduleBackup();};
+      document.body.append(notice);
+    }
+    // The native backup uses a separate AtomicFile outside WebView quota.
+    window.LibraryPlus?.scheduleBackup();
+    return false;
+  }
 }
 if(!library.length&&mark)remember(mark);
 const same=(a,b)=>a?.toLocaleLowerCase('ru').trim()===b?.toLocaleLowerCase('ru').trim();
@@ -944,7 +967,7 @@ function start(i,snap=null,opening=null){
   if(snap?.lang&&!selected.readingLanguage)selected.readingLanguage=snap.lang;
   if(external&&(!merged.variants||selected.explicitRoute===merged.id||route.s.siteReader&&merged.variants.every(v=>v.s.siteReader))){
     const {s,t,row:c}=route,{rows}=selected;mark={s:s.name,id:t.id,title:selected.t.title,names:selected.t.names,c:c.id,n:merged.n,v:merged.v,label:c.label,page:0,fraction:0,seriesKey:snap?.seriesKey||selected.seriesKey||t.workKey||overviewKey,total:rows.length,web:true,lang:c.language||route.language||t.editionLanguage,editionKey:route.key||t.editionKey,statsChapter:merged.variants&&merged.n?(merged.v||'')+'|'+merged.n:window.SourceManager?.identity(t,c,s),switchRatio:snap?.switchRatio};
-    remember(mark);localStorage.setItem('bookmark',JSON.stringify(mark));
+    remember(mark);
     const url=c.url||workingUrl(c.id);
     publisherChapter={owner:selected,merged,route,snap};
     if(window.App?.openChapterSite)App.openChapterSite(url);else App.openSite(url);
@@ -1314,7 +1337,7 @@ function save(){
   position.seriesKey=selected.seriesKey||selected.t.workKey||overviewKey;position.total=selected.pendingTotal??selected.rows.length;
   const serialized=JSON.stringify(position);
   if(session!==savedReaderSession||serialized!==lastSavedPosition){
-    mark=position;remember(mark);localStorage.setItem('bookmark',serialized);
+    mark=position;if(!remember(mark))return;
     savedReaderSession=session;lastSavedPosition=serialized;
     window.LibraryPlus?.scheduleBackup();
   }

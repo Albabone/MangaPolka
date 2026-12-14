@@ -56,15 +56,18 @@ const OpenCatalogs=(()=>{
       publisherUrl:publisherLink(a.links?.engtl),publicUrl:dexSite+'/title/'+row.id};
     mangaById.set(t.id,t);if(mangaById.size>180)mangaById.delete(mangaById.keys().next().value);return t;
   }
-  function searchDex(query,signal){
+  function searchDex(query,signal,offset=0){
     const allowed=searchRatings();
     const load=async()=>{
-      const rows=await json(api+'/manga?'+params({title:query,limit:24,'order[relevance]':'desc'},{contentRating:allowed,includes:['cover_art','author']}),'','',signal);
+      const rows=await json(api+'/manga?'+params({title:query,limit:24,offset,'order[relevance]':'desc'},{contentRating:allowed,includes:['cover_art','author']}),'','',signal);
       if(!Array.isArray(rows.data))throw Error('MangaDex вернул неизвестный формат каталога');
       const q=normalizeTitle(query);
-      return rows.data.map(row=>manga(row,allowed)).filter(Boolean).sort((a,b)=>Number(titles(b).some(n=>normalizeTitle(n)===q))-Number(titles(a).some(n=>normalizeTitle(n)===q))).slice(0,12);
+      const items=rows.data.map(row=>manga(row,allowed)).filter(Boolean).sort((a,b)=>Number(titles(b).some(n=>normalizeTitle(n)===q))-Number(titles(a).some(n=>normalizeTitle(n)===q)));
+      if(rows.data.length&&offset+rows.data.length<Math.min(rows.total,10000))
+        items.nextOffset=offset+rows.data.length;
+      return items;
     };
-    return signal?load():memo(queryCache,allowed.join()+normalizeTitle(query),load,180000);
+    return signal?load():memo(queryCache,allowed.join()+normalizeTitle(query)+"|"+offset,load,180000);
   }
   async function getDex(t){
     if(!uuid.test(t.id))throw Error('Неизвестный идентификатор MangaDex');

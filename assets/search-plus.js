@@ -109,7 +109,7 @@ const SearchPlus=(()=>{
   }
   async function enrich(groups,signal){
     if(!hasFilters())return;
-    const batch=groups.slice(0,24);
+    const batch=groups;
     async function check(work){
       const known=work.filterMeta||knownDoc(work.t);
       if(!known){try{work.filterMeta=await Catalog.resolve(work.t);}catch{}}
