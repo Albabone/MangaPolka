@@ -198,6 +198,10 @@ public class Reader extends Activity {
         final String detail;
         HttpFailure(int code,String detail){super("HTTP "+code);this.detail=detail;}
     }
+    private String apiAgent(){
+        try{return "MangaShelf/"+getPackageManager().getPackageInfo(getPackageName(),0).versionName+" (Android)";}
+        catch(android.content.pm.PackageManager.NameNotFoundException e){return "MangaShelf (Android)";}
+    }
     HttpURLConnection connect(String target,String ref,String site)throws IOException{
         return connect(target,ref,site,null,null);
     }
@@ -215,7 +219,7 @@ public class Reader extends Activity {
             c.setInstanceFollowRedirects(false); c.setConnectTimeout(7000); c.setReadTimeout(11000);
             String remoteHost=url.getHost().toLowerCase(Locale.ROOT);
             boolean publicApi=remoteHost.equals("api.mangadex.org")||remoteHost.equals("kitsu.app")&&url.getPath().startsWith("/api/");
-            c.setRequestProperty("User-Agent",publicApi?"MangaShelf/2.1.4 (Android)":"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36");
+            c.setRequestProperty("User-Agent",publicApi?apiAgent():"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36");
             if(publicApi)c.setRequestProperty("Accept",remoteHost.equals("kitsu.app")?"application/vnd.api+json":"application/json");
             if(ref!=null&&ref.startsWith("https://"))c.setRequestProperty("Referer",ref);
             if("1".equals(site))c.setRequestProperty("Site-Id",site);
