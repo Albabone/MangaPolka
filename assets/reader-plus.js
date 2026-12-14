@@ -170,6 +170,10 @@ const ReaderPlus=(()=>{
     else window.scrollBy({top:sign*innerHeight*.8,behavior:'smooth'});
     return true;
   }
-  return {horizontal,point,changed,prepare,autoCheck,tap,position:()=>horizontal()?pages.scrollLeft:scrollY};
+  function reloadBookmarks(){
+    const saved=JSON.parse(localStorage.getItem(key)||'{}');
+    config.bookmarks=saved.bookmarks||{};
+  }
+  return {reloadBookmarks,horizontal,point,changed,prepare,autoCheck,tap,position:()=>horizontal()?pages.scrollLeft:scrollY};
 })();
 window.ReaderPlus=ReaderPlus;
