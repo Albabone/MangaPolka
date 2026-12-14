@@ -11,8 +11,17 @@ const screenFor = {Главная:'home',Каталог:'home','Моя полк�
 async function main(){
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage']});
   try{
-    const realCover=process.env.REAL_TEST_COVER?await fs.readFile(process.env.REAL_TEST_COVER):null;
+    const coverPath=process.env.REAL_TEST_COVER;
     const page=await browser.newPage({viewport:{width:412,height:891},deviceScaleFactor:3.5,isMobile:true,hasTouch:true});
+    // A one-pixel image is intentionally rejected by the cover validator.
+    const realCover=coverPath?await fs.readFile(coverPath):Buffer.from(await page.evaluate(()=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=240;canvas.height=360;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#202026';ctx.fillRect(0,0,240,360);
+      ctx.fillStyle='#82b5ff';ctx.fillRect(20,60,200,40);
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    }),'base64');
     page.setDefaultTimeout(7500);
     const errors=[];
     page.on('pageerror',error=>errors.push(String(error)));
